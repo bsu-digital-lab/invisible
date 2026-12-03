@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import {
+    Bell,
     Camera,
     Check,
     CheckCircle2,
@@ -9,6 +10,7 @@ import {
     Eye,
     FileUp,
     Fingerprint,
+    ImagePlus,
     KeyRound,
     Languages,
     Lock,
@@ -23,6 +25,7 @@ import {
     User,
     UserCheck,
     UserX,
+    Volume2,
     X,
 } from "lucide-react";
 import { MyServerApi as ApiClient } from "../lib/apiClient";
@@ -42,6 +45,16 @@ import {
 import { ProfileShowcase } from "./profile-card";
 import { BadgeGlyph } from "./profile-badges";
 import { ProfileAvatar } from "./profile-decor";
+import { readImageAsDataUrl } from "../lib/image";
+import {
+    areDesktopNotificationsEnabled,
+    areSoundNotificationsEnabled,
+    playNotificationSound,
+    requestDesktopNotificationPermission,
+    setDesktopNotificationsEnabled,
+    setSoundNotificationsEnabled,
+} from "../lib/notifications";
+import { Switch } from "./ui/switch";
 import { cn } from "../lib/utils";
 
 interface SettingsModalProps {
@@ -62,7 +75,7 @@ interface SettingsModalProps {
     onExportKeys?: (password: string) => void;
     onImportKeys?: (file: File, password: string) => void;
     t: (key: string) => string;
-    compressImage: (file: File) => Promise<string>;
+    compressImage: (file: File, maxSizeMB?: number, maxDimension?: number) => Promise<string>;
     deviceId?: string;
     demo?: boolean;
     profile: UserProfile;
@@ -105,6 +118,10 @@ export function SettingsModal({
     const [profileSaved, setProfileSaved] = useState(false);
     const [badgeLimitHit, setBadgeLimitHit] = useState(false);
     const [copiedId, setCopiedId] = useState(false);
+    const [soundEnabled, setSoundEnabled] = useState(areSoundNotificationsEnabled);
+    const [desktopEnabled, setDesktopEnabled] = useState(areDesktopNotificationsEnabled);
+    const [soundTested, setSoundTested] = useState(false);
+    const [desktopDenied, setDesktopDenied] = useState(false);
 
     const [passwordPrompt, setPasswordPrompt] = useState<
         | { type: "export"; action: (password: string) => void }
@@ -168,21 +185,70 @@ export function SettingsModal({
     const handleAvatarChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
         const file = event.target.files?.[0];
         if (file && file.type.startsWith("image/")) {
-            if (file.size > 2 * 1024 * 1024) {
-                alert("File too large, max 2MB");
+            const isGif = file.type === "image/gif";
+            const limit = isGif ? 1.2 * 1024 * 1024 : 2 * 1024 * 1024;
+            if (file.size > limit) {
+                alert(t("avatarGifHint"));
+                if (event.target) event.target.value = "";
                 return;
             }
             try {
-                const compressed = await compressImage(file);
-                setLocalAvatar(compressed);
-                setDraftProfile((prev) => ({ ...prev, avatar: compressed }));
-                onAvatarChange(compressed);
+                // GIFs must be kept as-is, otherwise the animation would be lost.
+                const image = isGif ? await readImageAsDataUrl(file) : await compressImage(file);
+                setLocalAvatar(image);
+                setDraftProfile((prev) => ({ ...prev, avatar: image }));
+                onAvatarChange(image);
             } catch (error) {
                 console.error(error);
                 alert("Failed to compress image");
             }
         }
         if (event.target) event.target.value = "";
+    };
+
+    const handleBannerChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+        const file = event.target.files?.[0];
+        if (file && file.type.startsWith("image/")) {
+            const isGif = file.type === "image/gif";
+            const limit = isGif ? 2 * 1024 * 1024 : 6 * 1024 * 1024;
+            if (file.size > limit) {
+                alert(t("bannerImageTooLarge"));
+                if (event.target) event.target.value = "";
+                return;
+            }
+            try {
+                const image = isGif
+                    ? await readImageAsDataUrl(file)
+                    : await compressImage(file, 1.2, 1280);
+                setDraftProfile((prev) => ({ ...prev, bannerImage: image }));
+            } catch (error) {
+                console.error(error);
+                alert(t("bannerImageTooLarge"));
+            }
+        }
+        if (event.target) event.target.value = "";
+    };
+
+    const handleToggleSound = async (enabled: boolean) => {
+        setSoundEnabled(enabled);
+        setSoundNotificationsEnabled(enabled);
+        if (enabled) playNotificationSound();
+    };
+
+    const handleToggleDesktop = async (enabled: boolean) => {
+        setDesktopEnabled(enabled);
+        setDesktopNotificationsEnabled(enabled);
+        setDesktopDenied(false);
+        if (enabled) {
+            const granted = await requestDesktopNotificationPermission();
+            setDesktopDenied(!granted);
+        }
+    };
+
+    const handleTestSound = () => {
+        playNotificationSound();
+        setSoundTested(true);
+        setTimeout(() => setSoundTested(false), 1800);
     };
 
     const handleSaveNickname = () => {
@@ -204,6 +270,7 @@ export function SettingsModal({
             statusEmoji: draftProfile.statusEmoji,
             statusText: draftProfile.statusText.trim(),
             banner: draftProfile.banner,
+            bannerImage: draftProfile.bannerImage,
             profileEffect: draftProfile.profileEffect,
             avatarDecoration: draftProfile.avatarDecoration,
             badges: draftProfile.badges,
@@ -264,13 +331,16 @@ export function SettingsModal({
         <div
             className={cn(
                 "fixed inset-0 z-50 flex items-center justify-center p-3 transition-all duration-200 sm:p-6",
-                isOpen ? "bg-black/65 opacity-100 backdrop-blur-md" : "bg-black/0 opacity-0",
+                isOpen
+                    ? "pointer-events-auto bg-black/65 opacity-100 backdrop-blur-md"
+                    : "pointer-events-none bg-black/0 opacity-0",
             )}
             onClick={onClose}
+            aria-hidden={!isOpen}
         >
             <div
                 className={cn(
-                    "relative max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-[2rem] border border-border bg-card/95 shadow-[0_40px_120px_-30px_rgba(0,0,0,0.9)] transition-all duration-300 no-scrollbar",
+                    "relative max-h-[92vh] w-full max-w-5xl overflow-y-auto rounded-[2rem] border border-border bg-card/95 shadow-[0_40px_120px_-30px_rgba(0,0,0,0.9)] transition-all duration-300 no-scrollbar",
                     isOpen ? "translate-y-0 scale-100 opacity-100" : "translate-y-3 scale-95 opacity-0",
                 )}
                 onClick={(event) => event.stopPropagation()}
@@ -301,7 +371,7 @@ export function SettingsModal({
                                 <Camera className="h-4 w-4" />
                                 <input
                                     type="file"
-                                    accept="image/jpeg,image/png,image/webp"
+                                    accept="image/jpeg,image/png,image/webp,image/gif"
                                     onChange={handleAvatarChange}
                                     className="hidden"
                                 />
@@ -349,43 +419,49 @@ export function SettingsModal({
 
                         <div className="min-h-[330px]">
                             {tab === "profile" && (
-                                <div className="space-y-4 animate-fade-in">
-                                    <div className="space-y-2">
-                                        <div className="flex items-center justify-between gap-3">
-                                            <div>
-                                                <p className="text-sm font-semibold text-foreground">
-                                                    {t("profilePreview")}
-                                                </p>
-                                                <p className="mt-0.5 text-xs text-muted-foreground">
-                                                    {t("profilePreviewHint")}
-                                                </p>
+                                <div className="grid animate-fade-in gap-4 lg:grid-cols-[minmax(0,1fr)_19rem] xl:grid-cols-[minmax(0,1fr)_21rem]">
+                                    <aside className="order-1 lg:order-2">
+                                        <div className="space-y-2 lg:sticky lg:top-4">
+                                            <div className="flex items-center justify-between gap-3">
+                                                <div>
+                                                    <p className="text-sm font-semibold text-foreground">
+                                                        {t("profilePreview")}
+                                                    </p>
+                                                    <p className="mt-0.5 text-xs text-muted-foreground">
+                                                        {t("profilePreviewHint")}
+                                                    </p>
+                                                </div>
+                                                <span
+                                                    className={cn(
+                                                        "hidden shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-medium sm:inline-flex",
+                                                        demo
+                                                            ? "border-emerald-400/20 bg-emerald-400/10 text-emerald-700 dark:text-emerald-300"
+                                                            : "border-amber-400/20 bg-amber-400/10 text-amber-700 dark:text-amber-300",
+                                                    )}
+                                                >
+                                                    {demo ? <Eye className="h-3 w-3" /> : <ShieldCheck className="h-3 w-3" />}
+                                                    {demo ? t("profileVisibility") : t("profileLocalOnly")}
+                                                </span>
                                             </div>
-                                            <span
-                                                className={cn(
-                                                    "hidden shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-medium sm:inline-flex",
-                                                    demo
-                                                        ? "border-emerald-400/20 bg-emerald-400/10 text-emerald-700 dark:text-emerald-300"
-                                                        : "border-amber-400/20 bg-amber-400/10 text-amber-700 dark:text-amber-300",
-                                                )}
-                                            >
-                                                {demo ? <Eye className="h-3 w-3" /> : <ShieldCheck className="h-3 w-3" />}
-                                                {demo ? t("profileVisibility") : t("profileLocalOnly")}
-                                            </span>
+                                            <ProfileShowcase
+                                                profile={{
+                                                    ...draftProfile,
+                                                    nickname: nickname.trim() || draftProfile.nickname,
+                                                    avatar: localAvatar,
+                                                }}
+                                                deviceId={deviceId || "invisible-demo"}
+                                                language={currentLanguage === "en" ? "en" : "ru"}
+                                                t={t}
+                                                isOwn
+                                                online
+                                            />
+                                            <p className="rounded-xl border border-foreground/5 bg-foreground/[0.03] px-3 py-2 text-[10px] leading-relaxed text-muted-foreground/70">
+                                                {t("profileCustomizationHint")}
+                                            </p>
                                         </div>
-                                        <ProfileShowcase
-                                            profile={{
-                                                ...draftProfile,
-                                                nickname: nickname.trim() || draftProfile.nickname,
-                                                avatar: localAvatar,
-                                            }}
-                                            deviceId={deviceId || "invisible-demo"}
-                                            language={currentLanguage === "en" ? "en" : "ru"}
-                                            t={t}
-                                            isOwn
-                                            online
-                                        />
-                                    </div>
+                                    </aside>
 
+                                    <div className="order-2 space-y-4 lg:order-1">
                                     <div className="rounded-2xl border border-border/70 bg-foreground/[0.03] p-4">
                                         <div className="flex items-center justify-between gap-4">
                                             <div className="flex min-w-0 items-center gap-3">
@@ -401,7 +477,7 @@ export function SettingsModal({
                                                         {t("avatar")}
                                                     </p>
                                                     <p className="mt-0.5 text-xs text-muted-foreground">
-                                                        {t("avatarHint")}
+                                                        {t("avatarGifHint")}
                                                     </p>
                                                 </div>
                                             </div>
@@ -410,7 +486,7 @@ export function SettingsModal({
                                                 {t("uploadAvatar")}
                                                 <input
                                                     type="file"
-                                                    accept="image/jpeg,image/png,image/webp"
+                                                    accept="image/jpeg,image/png,image/webp,image/gif"
                                                     onChange={handleAvatarChange}
                                                     className="hidden"
                                                 />
@@ -552,6 +628,58 @@ export function SettingsModal({
                                             <p className="mt-0.5 text-[11px] text-muted-foreground/70">
                                                 {t("bannerHint")}
                                             </p>
+
+                                            <div className="mt-2 rounded-xl border border-border/60 bg-foreground/[0.02] p-2.5">
+                                                <div className="flex items-center gap-2.5">
+                                                    {draftProfile.bannerImage ? (
+                                                        <img
+                                                            src={draftProfile.bannerImage}
+                                                            alt=""
+                                                            className="h-11 w-20 shrink-0 rounded-lg object-cover ring-1 ring-foreground/10"
+                                                        />
+                                                    ) : (
+                                                        <span className="flex h-11 w-20 shrink-0 items-center justify-center rounded-lg border border-dashed border-border text-muted-foreground/60">
+                                                            <ImagePlus className="h-4 w-4" />
+                                                        </span>
+                                                    )}
+                                                    <div className="min-w-0 flex-1">
+                                                        <p className="text-[11px] font-medium text-foreground">
+                                                            {t("bannerImageHint")}
+                                                        </p>
+                                                        <p className="mt-0.5 text-[9px] leading-relaxed text-muted-foreground/60">
+                                                            {t("bannerImageLimit")}
+                                                        </p>
+                                                    </div>
+                                                </div>
+                                                <div className="mt-2 flex items-center gap-2">
+                                                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border bg-foreground/5 px-2.5 py-1.5 text-[10px] font-medium text-foreground/90 transition hover:bg-foreground/10">
+                                                        <Upload className="h-3 w-3" />
+                                                        {t("uploadBanner")}
+                                                        <input
+                                                            type="file"
+                                                            accept="image/jpeg,image/png,image/webp,image/gif"
+                                                            onChange={handleBannerChange}
+                                                            className="hidden"
+                                                        />
+                                                    </label>
+                                                    {draftProfile.bannerImage && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() =>
+                                                                setDraftProfile((prev) => ({
+                                                                    ...prev,
+                                                                    bannerImage: null,
+                                                                }))
+                                                            }
+                                                            className="inline-flex items-center gap-1.5 rounded-lg border border-red-400/20 bg-red-500/10 px-2.5 py-1.5 text-[10px] font-medium text-red-600 transition hover:bg-red-500/20 dark:text-red-300"
+                                                        >
+                                                            <X className="h-3 w-3" />
+                                                            {t("removeBanner")}
+                                                        </button>
+                                                    )}
+                                                </div>
+                                            </div>
+
                                             <div className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-6">
                                                 {PROFILE_BANNERS.map((banner) => {
                                                     const selected = draftProfile.banner === banner.id;
@@ -563,6 +691,7 @@ export function SettingsModal({
                                                                 setDraftProfile((prev) => ({
                                                                     ...prev,
                                                                     banner: banner.id,
+                                                                    bannerImage: null,
                                                                 }))
                                                             }
                                                             className={cn(
@@ -826,6 +955,7 @@ export function SettingsModal({
                                         <ShieldCheck className="h-4 w-4 shrink-0" />
                                         {t("e2eeEnabled")}
                                     </div>
+                                    </div>
                                 </div>
                             )}
 
@@ -918,6 +1048,53 @@ export function SettingsModal({
                                                     )}
                                                 </button>
                                             ))}
+                                        </div>
+                                    </div>
+
+                                    <div className="rounded-2xl border border-border/70 bg-foreground/[0.03] p-4">
+                                        <div className="flex items-center gap-2">
+                                            <Bell className="h-4 w-4 text-violet-600 dark:text-violet-300" />
+                                            <p className="text-sm font-semibold text-foreground">
+                                                {t("notifications")}
+                                            </p>
+                                        </div>
+                                        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                                            {t("notificationsHint")}
+                                        </p>
+
+                                        <div className="mt-3 space-y-2">
+                                            <div className="flex items-center justify-between gap-3 rounded-xl border border-border/60 bg-background/40 px-3 py-2.5">
+                                                <span className="flex items-center gap-2 text-xs font-medium text-foreground">
+                                                    <Volume2 className="h-3.5 w-3.5 text-muted-foreground" />
+                                                    {t("notificationSound")}
+                                                </span>
+                                                <div className="flex items-center gap-2">
+                                                    <button
+                                                        type="button"
+                                                        onClick={handleTestSound}
+                                                        disabled={!soundEnabled}
+                                                        className="rounded-lg border border-border bg-foreground/5 px-2 py-1 text-[10px] text-muted-foreground transition hover:bg-foreground/10 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+                                                    >
+                                                        {soundTested ? t("notificationTestDone") : t("notificationTest")}
+                                                    </button>
+                                                    <Switch checked={soundEnabled} onCheckedChange={handleToggleSound} />
+                                                </div>
+                                            </div>
+
+                                            <div className="flex items-center justify-between gap-3 rounded-xl border border-border/60 bg-background/40 px-3 py-2.5">
+                                                <span className="flex min-w-0 items-center gap-2 text-xs font-medium text-foreground">
+                                                    <Bell className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                                                    <span className="min-w-0">
+                                                        {t("notificationDesktop")}
+                                                        {desktopDenied && (
+                                                            <span className="mt-0.5 block text-[9px] font-normal text-amber-600 dark:text-amber-300">
+                                                                {t("notificationDesktopDenied")}
+                                                            </span>
+                                                        )}
+                                                    </span>
+                                                </span>
+                                                <Switch checked={desktopEnabled} onCheckedChange={handleToggleDesktop} />
+                                            </div>
                                         </div>
                                     </div>
                                 </div>

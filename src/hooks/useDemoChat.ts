@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTheme } from "next-themes";
 import { useLanguage } from "../contexts/LanguageContext";
 import type { Contact, Message } from "./useMyServerChat";
@@ -6,9 +6,103 @@ import { DEMO_DEVICE_ID, DEMO_MY_PROFILE, DEMO_NICKNAME, demoBlocked, demoContac
 import { avatarDataUri } from "../lib/avatar";
 import { createDefaultProfile, loadProfile, saveProfile, type UserProfile } from "../lib/profile";
 import { base64ToArrayBuffer, arrayBufferToBase64, type EncryptedPackage } from "../lib/crypto";
+import {
+  isAppFocused,
+  notifyIncomingMessage,
+  requestDesktopNotificationPermission,
+  shouldNotifyIncoming,
+} from "../lib/notifications";
 
 function nowTime(): string {
   return new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function pickReply<T>(options: T[]): T {
+  return options[Math.floor(Math.random() * options.length)];
+}
+
+interface DemoReplyContext {
+  text?: string;
+  file?: { name: string; type: string };
+}
+
+/** Small personality layer so demo contacts actually feel alive. */
+function buildDemoReply(contactId: string, context: DemoReplyContext): string {
+  if (context.file) {
+    const type = context.file.type;
+    if (type.startsWith("audio/")) {
+      return pickReply([
+        "Голосовое дошло! Сейчас послушаю 🎧",
+        "Ого, голосовое. Уже включила 🎧",
+        "Слышу тебя отлично! Красивый голос ✨",
+        "Голосовые — мои любимые. Запиши ещё!",
+      ]);
+    }
+    if (type.startsWith("image/")) {
+      return pickReply([
+        "Ого, какая картинка! Сохранила в избранное 🔖",
+        "Красиво! Отправь ещё 👀",
+        "Это теперь мой новый фон, спасибо ✨",
+        "Люблю, когда присылают картинки без слов 💜",
+      ]);
+    }
+    return pickReply([
+      `Файл «${context.file.name}» получила, спасибо!`,
+      "Файл открылся, всё на месте 📎",
+      "Скачала файл. Что с ним сделать?",
+    ]);
+  }
+
+  const text = (context.text || "").toLowerCase();
+  const signature = contactId === "team-invisible";
+
+  if (/https?:\/\//.test(text)) {
+    return pickReply([
+      "Ссылку вижу, обязательно гляну 👀",
+      "Открыла ссылку — интересно!",
+      "Сохранила ссылку в избранное 🔖",
+    ]);
+  }
+  if (/привет|здравств|\bhi\b|\bhello\b|\bку\b/.test(text)) {
+    return pickReply(["Привет! Рада тебя видеть ✨", "Привет-привет! Как ты?", "Хэй! Ты как раз вовремя 👻"]);
+  }
+  if (/как дела|как ты|how are you/.test(text)) {
+    return pickReply(["Всё отлично, шифруюсь потихоньку 😌", "Хорошо! А у тебя как?", "Лучше всех — в Invisible же ✨"]);
+  }
+  if (/спасибо|thanks|благодар/.test(text)) {
+    return pickReply(["Всегда пожалуйста 💜", "Обращайся!", "Рада помочь ✨"]);
+  }
+  if (/голос|voice|аудио/.test(text)) {
+    return pickReply(["Голосовые — мои любимые 🎧", "Запиши ещё, послушаю!", "Голосом рассказывать удобнее, согласна."]);
+  }
+  if (/профиль|profile|баннер|аватар/.test(text)) {
+    return pickReply([
+      "Профиль теперь выглядит как витрина ✨",
+      "Баннер с гифкой — это сильно 👀",
+      "Мне нравится, как ты собрал профиль!",
+    ]);
+  }
+  if (signature) {
+    return pickReply([
+      "Команда Invisible на связи. Спасибо за сообщение!",
+      "Принято! Передадим разработчикам ✨",
+      "Отличная идея — добавили в план релиза.",
+    ]);
+  }
+  if (text.trim().endsWith("?")) {
+    return pickReply([
+      "Хороший вопрос… давай разберёмся вместе.",
+      "Думаю, да! Но давай проверим.",
+      "Сейчас гляну и скажу точно ✨",
+    ]);
+  }
+  return pickReply([
+    "Интересно! Расскажи подробнее 👀",
+    "Поняла тебя ✨",
+    "Звучит как план! 💜",
+    "А я как раз об этом думала.",
+    "Согласна, давай так и сделаем.",
+  ]);
 }
 
 export function useDemoChat(onSwitchMode: () => void) {
@@ -29,7 +123,56 @@ export function useDemoChat(onSwitchMode: () => void) {
   const [contactActions, setContactActions] = useState<Record<string, string>>({});
   const [isSending, setIsSending] = useState(false);
 
-  const typingTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const recipientIdRef = useRef<string | null>(recipientId);
+  const contactsRef = useRef<Contact[]>(contacts);
+  const replyTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+
+  useEffect(() => {
+    recipientIdRef.current = recipientId;
+  }, [recipientId]);
+
+  useEffect(() => {
+    contactsRef.current = contacts;
+  }, [contacts]);
+
+  // The chat that is already open on start is not "unread" — otherwise the
+  // demo opens with a badge and a (2) title for a conversation you can see.
+  useEffect(() => {
+    const active = recipientIdRef.current;
+    if (!active) return;
+    setContacts((prev) =>
+      prev.map((contact) =>
+        contact.id === active && contact.unread ? { ...contact, unread: 0 } : contact,
+      ),
+    );
+  }, []);
+
+  useEffect(() => {
+    const timers = replyTimers.current;
+    return () => {
+      Object.values(timers).forEach((timer) => clearTimeout(timer));
+    };
+  }, []);
+
+  // If the reply arrived while the window was unfocused, the badge should
+  // disappear as soon as the user comes back to the open conversation.
+  useEffect(() => {
+    const clearActiveUnread = () => {
+      const active = recipientIdRef.current;
+      if (!active || !isAppFocused()) return;
+      setContacts((prev) =>
+        prev.map((contact) =>
+          contact.id === active && contact.unread ? { ...contact, unread: 0 } : contact,
+        ),
+      );
+    };
+    window.addEventListener("focus", clearActiveUnread);
+    document.addEventListener("visibilitychange", clearActiveUnread);
+    return () => {
+      window.removeEventListener("focus", clearActiveUnread);
+      document.removeEventListener("visibilitychange", clearActiveUnread);
+    };
+  }, []);
 
   const appendMessage = useCallback((contactId: string, message: Message, preview: string) => {
     setMessagesMap((prev) => ({
@@ -50,9 +193,95 @@ export function useDemoChat(onSwitchMode: () => void) {
     );
   }, []);
 
+  const appendIncomingMessage = useCallback(
+    (contactId: string, message: Message, preview: string) => {
+      const isActive = recipientIdRef.current === contactId;
+      const focused = isAppFocused();
+      setMessagesMap((prev) => ({
+        ...prev,
+        [contactId]: [...(prev[contactId] || []), message],
+      }));
+      setContacts((prev) =>
+        prev.map((contact) =>
+          contact.id === contactId
+            ? {
+                ...contact,
+                lastMessage: preview,
+                timestamp: message.time,
+                unread: isActive && focused ? 0 : Math.min(99, (contact.unread || 0) + 1),
+              }
+            : contact,
+        ),
+      );
+    },
+    [],
+  );
+
+  const scheduleDemoReply = useCallback(
+    (contactId: string, context: DemoReplyContext) => {
+      const pending = replyTimers.current[contactId];
+      if (pending) clearTimeout(pending);
+      setContactActions((prev) => {
+        if (!(contactId in prev)) return prev;
+        const next = { ...prev };
+        delete next[contactId];
+        return next;
+      });
+
+      const replyDelay = 900 + Math.random() * 1100;
+      replyTimers.current[contactId] = setTimeout(() => {
+        if (!contactsRef.current.some((contact) => contact.id === contactId)) {
+          delete replyTimers.current[contactId];
+          return;
+        }
+
+        setContactActions((prev) => ({ ...prev, [contactId]: "typing" }));
+        const typingDelay = 900 + Math.random() * 900;
+        replyTimers.current[contactId] = setTimeout(() => {
+          setContactActions((prev) => {
+            const next = { ...prev };
+            delete next[contactId];
+            return next;
+          });
+
+          const contact = contactsRef.current.find((item) => item.id === contactId);
+          if (!contact) {
+            delete replyTimers.current[contactId];
+            return;
+          }
+
+          const replyText = buildDemoReply(contactId, context);
+          const reply: Message = {
+            id: `demo-reply-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            senderId: contactId,
+            type: "text",
+            content: replyText,
+            time: nowTime(),
+            date: "Сегодня",
+          };
+          appendIncomingMessage(contactId, reply, replyText);
+
+          if (shouldNotifyIncoming(recipientIdRef.current === contactId)) {
+            notifyIncomingMessage({
+              title: contact.name,
+              body: replyText,
+              icon: contact.avatar,
+              tag: contactId,
+            });
+          }
+
+          delete replyTimers.current[contactId];
+        }, typingDelay);
+      }, replyDelay);
+    },
+    [appendIncomingMessage],
+  );
+
   const sendTextMessage = useCallback(
     async (text: string) => {
       if (!recipientId || !text.trim() || isSending) return;
+      void requestDesktopNotificationPermission();
+      const targetId = recipientId;
       setIsSending(true);
       try {
         await new Promise((resolve) => setTimeout(resolve, 180));
@@ -64,17 +293,20 @@ export function useDemoChat(onSwitchMode: () => void) {
           time: nowTime(),
           date: "Сегодня",
         };
-        appendMessage(recipientId, message, text.trim());
+        appendMessage(targetId, message, text.trim());
+        scheduleDemoReply(targetId, { text: text.trim() });
       } finally {
         setIsSending(false);
       }
     },
-    [appendMessage, isSending, recipientId],
+    [appendMessage, isSending, recipientId, scheduleDemoReply],
   );
 
   const sendFileMessage = useCallback(
     async (file: File, options?: { duration?: number }) => {
       if (!recipientId || isSending) return;
+      void requestDesktopNotificationPermission();
+      const targetId = recipientId;
       setIsSending(true);
       try {
         await new Promise((resolve) => setTimeout(resolve, 220));
@@ -115,46 +347,24 @@ export function useDemoChat(onSwitchMode: () => void) {
           date: "Сегодня",
         };
         appendMessage(
-          recipientId,
+          targetId,
           message,
           isAudio ? "🎤 Голосовое сообщение" : `📎 ${file.name}`,
         );
+        scheduleDemoReply(targetId, {
+          file: { name: file.name, type: file.type || "application/octet-stream" },
+        });
       } finally {
         setIsSending(false);
       }
     },
-    [appendMessage, isSending, recipientId],
+    [appendMessage, isSending, recipientId, scheduleDemoReply],
   );
 
-  const handleTyping = useCallback(
-    (text: string) => {
-      if (!recipientId) return;
-      const existing = typingTimers.current[recipientId];
-      if (existing) clearTimeout(existing);
-
-      if (!text.trim()) {
-        setContactActions((prev) => {
-          const next = { ...prev };
-          delete next[recipientId];
-          return next;
-        });
-        return;
-      }
-
-      setContactActions((prev) => ({
-        ...prev,
-        [recipientId]: text === "recording" ? "recording" : "typing",
-      }));
-      typingTimers.current[recipientId] = setTimeout(() => {
-        setContactActions((prev) => {
-          const next = { ...prev };
-          delete next[recipientId];
-          return next;
-        });
-      }, 2200);
-    },
-    [recipientId],
-  );
+  // Typing is intentionally a no-op here: the old implementation marked the
+  // *contact* as "typing" whenever the user typed, which looked like the demo
+  // contact was writing at the same time as you.
+  const handleTyping = useCallback((_text: string) => {}, []);
 
   const addContact = useCallback(
     async (id: string) => {

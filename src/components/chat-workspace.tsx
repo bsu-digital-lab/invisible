@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Ghost, MessageSquareLock, Plus, Search, Settings, Sparkles } from "lucide-react";
 import { ChatArea } from "./chat-area";
 import { ChatBackdrop } from "./chat-backdrop";
@@ -12,6 +12,7 @@ import { SettingsModal } from "./SettingsModal";
 import { avatarDataUri } from "../lib/avatar";
 import { compressImage } from "../lib/image";
 import { createDefaultProfile, type UserProfile } from "../lib/profile";
+import { initializeNotifications, setUnreadTitle } from "../lib/notifications";
 import type { useDemoChat } from "../hooks/useDemoChat";
 import type { useMyServerChat } from "../hooks/useMyServerChat";
 
@@ -65,6 +66,12 @@ export function ChatWorkspace({ chat, onSwitchMode, demo = false }: ChatWorkspac
       online: true,
     });
   };
+  useEffect(() => {
+    initializeNotifications();
+    const totalUnread = chat.contacts.reduce((sum, item) => sum + (item.unread || 0), 0);
+    setUnreadTitle(totalUnread);
+  }, [chat.contacts]);
+
   const openContactProfile = () => {
     if (!contact) return;
     const profile = contact.profile
@@ -184,9 +191,14 @@ export function ChatWorkspace({ chat, onSwitchMode, demo = false }: ChatWorkspac
         />
 
         {demo && (
-          <div className="mx-5 mt-3 flex items-center gap-2 rounded-xl border border-violet-400/15 bg-violet-500/10 px-4 py-2 text-xs text-violet-700 dark:text-violet-200/90">
-            <Sparkles className="h-3.5 w-3.5" />
-            {chat.t("demoBanner")}
+          <div className="mx-5 mt-3 flex items-start gap-2 rounded-xl border border-violet-400/15 bg-violet-500/10 px-4 py-2 text-xs text-violet-700 dark:text-violet-200/90">
+            <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <div className="min-w-0">
+              <p>{chat.t("demoBanner")}</p>
+              <p className="mt-0.5 text-[10px] leading-relaxed text-violet-700/70 dark:text-violet-200/60">
+                {chat.t("demoReplyInfo")}
+              </p>
+            </div>
           </div>
         )}
 
@@ -210,6 +222,8 @@ export function ChatWorkspace({ chat, onSwitchMode, demo = false }: ChatWorkspac
               onTyping={chat.handleTyping}
               disabled={chat.isInputDisabled}
               t={chat.t}
+              favoritesOwnerId={chat.myDeviceId || "local"}
+              language={chat.language === "en" ? "en" : "ru"}
             />
           </>
         )}

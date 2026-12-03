@@ -10,6 +10,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { cn } from "../lib/utils";
+import { FavoritesPanel } from "./FavoritesPanel";
 
 interface MessageInputProps {
   onSendMessage: (content: string) => void;
@@ -17,6 +18,8 @@ interface MessageInputProps {
   onTyping?: (text: string) => void;
   disabled?: boolean;
   t: (key: string) => string;
+  favoritesOwnerId?: string;
+  language?: "ru" | "en";
 }
 
 interface PendingVoice {
@@ -60,6 +63,8 @@ export function MessageInput({
   onTyping,
   disabled,
   t,
+  favoritesOwnerId,
+  language = "ru",
 }: MessageInputProps) {
   const [message, setMessage] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -413,7 +418,7 @@ export function MessageInput({
           event.preventDefault();
           handleSubmit();
         }}
-        className="mx-auto flex max-w-3xl items-end gap-2"
+        className="relative mx-auto flex max-w-3xl items-end gap-2"
       >
         <input
           type="file"
@@ -534,6 +539,15 @@ export function MessageInput({
             }}
           />
         )}
+
+        <FavoritesPanel
+          ownerId={favoritesOwnerId || "local"}
+          disabled={isBusy}
+          language={language}
+          onSendText={onSendMessage}
+          onSendFile={onSendFile}
+          t={t}
+        />
 
         {isRecording ? (
           <button

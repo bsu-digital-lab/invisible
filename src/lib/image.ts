@@ -1,4 +1,13 @@
-export async function compressImage(file: File, maxSizeMB = 0.5): Promise<string> {
+export function readImageAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("Could not read image"));
+    reader.readAsDataURL(file);
+  });
+}
+
+export async function compressImage(file: File, maxSizeMB = 0.5, maxDimension = 512): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.readAsDataURL(file);
@@ -9,7 +18,6 @@ export async function compressImage(file: File, maxSizeMB = 0.5): Promise<string
         const canvas = document.createElement("canvas");
         let width = image.width;
         let height = image.height;
-        const maxDimension = 512;
 
         if (width > height && width > maxDimension) {
           height = (height * maxDimension) / width;

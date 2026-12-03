@@ -56,8 +56,18 @@ export function ProfileShowcase({
       )}
     >
       <div className={cn("relative overflow-hidden", compact ? "h-24" : "h-28 sm:h-32")}>
-        <div className="absolute inset-0" style={{ backgroundImage: banner.gradient }} />
-        <ProfileBannerPattern pattern={banner.pattern} />
+        {profile.bannerImage ? (
+          <img
+            src={profile.bannerImage}
+            alt=""
+            className="absolute inset-0 h-full w-full object-cover"
+          />
+        ) : (
+          <>
+            <div className="absolute inset-0" style={{ backgroundImage: banner.gradient }} />
+            <ProfileBannerPattern pattern={banner.pattern} />
+          </>
+        )}
         <div className="absolute inset-0 grid-overlay opacity-25" />
         <div
           className="absolute -left-10 -top-16 h-44 w-44 rounded-full blur-3xl"

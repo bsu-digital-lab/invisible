@@ -4,6 +4,12 @@ import { useLanguage } from '../contexts/LanguageContext';
 import { STORAGE_KEYS } from '../lib/constants';
 import { MyServerApi } from '../lib/apiClient';
 import { createDefaultProfile, loadProfile, saveProfile, type UserProfile } from '../lib/profile';
+import {
+    isAppFocused,
+    notifyIncomingMessage,
+    requestDesktopNotificationPermission,
+    shouldNotifyIncoming,
+} from '../lib/notifications';
 import { 
     generateKeyPair, 
     exportPublicKeyJwk, 
@@ -75,6 +81,30 @@ export function useMyServerChat(onSwitchMode: () => void) {
     const [isSendingFile, setIsSendingFile] = useState(false);
 
     const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const recipientIdRef = useRef<string | null>(recipientId);
+    const contactsRef = useRef<Contact[]>(contacts);
+
+    useEffect(() => {
+        recipientIdRef.current = recipientId;
+    }, [recipientId]);
+
+    useEffect(() => {
+        contactsRef.current = contacts;
+    }, [contacts]);
+
+    useEffect(() => {
+        const clearActiveUnread = () => {
+            const active = recipientIdRef.current;
+            if (!active || !isAppFocused()) return;
+            setContacts(prev => prev.map((c: Contact) => c.id === active && c.unread ? { ...c, unread: 0 } : c));
+        };
+        window.addEventListener('focus', clearActiveUnread);
+        document.addEventListener('visibilitychange', clearActiveUnread);
+        return () => {
+            window.removeEventListener('focus', clearActiveUnread);
+            document.removeEventListener('visibilitychange', clearActiveUnread);
+        };
+    }, []);
 
     useEffect(() => {
         const stored = localStorage.getItem(STORAGE_KEYS.CONTACTS);
@@ -229,16 +259,52 @@ export function useMyServerChat(onSwitchMode: () => void) {
                     const now = new Date();
                     const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
                     const dateStr = now.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
+                    const isActive = recipientIdRef.current === from;
+                    const focused = isAppFocused();
+                    const contact = contactsRef.current.find((c) => c.id === from);
                     if (type === "text") {
                         if (!keyPair) return;
                         const plaintext = await decryptMessage(encrypted, keyPair.privateKey);
                         const newMsg = { id: data.messageId, senderId: from, type: "text" as const, content: plaintext, time: timeStr, date: dateStr };
-                        setMessages(prev => [...prev, newMsg]);
-                        setContacts(prev => prev.map((c: Contact) => c.id === from ? { ...c, lastMessage: plaintext, timestamp: timeStr } : c));
+                        if (isActive) setMessages(prev => [...prev, newMsg]);
+                        setContacts(prev => prev.map((c: Contact) => c.id === from
+                            ? {
+                                ...c,
+                                lastMessage: plaintext,
+                                timestamp: timeStr,
+                                unread: isActive && focused ? 0 : Math.min(99, (c.unread || 0) + 1),
+                            }
+                            : c));
+                        if (shouldNotifyIncoming(isActive)) {
+                            notifyIncomingMessage({
+                                title: contact?.name || `User ${from.slice(-4)}`,
+                                body: plaintext,
+                                icon: contact?.avatar,
+                                tag: from,
+                            });
+                        }
                     } else if (type === "file") {
                         const newMsg: Message = { id: data.messageId, senderId: from, type: "file" as const, fileData: { encrypted, metadata: metadata || { name: 'unknown', type: 'application/octet-stream', size: 0 } }, time: timeStr, date: dateStr };
-                        setMessages(prev => [...prev, newMsg]);
-                        setContacts(prev => prev.map((c: Contact) => c.id === from ? { ...c, lastMessage: `[Файл] ${metadata?.name || 'unknown'}`, timestamp: timeStr } : c));
+                        if (isActive) setMessages(prev => [...prev, newMsg]);
+                        const preview = metadata?.type?.startsWith('audio/')
+                            ? '🎤 Голосовое сообщение'
+                            : `📎 ${metadata?.name || 'unknown'}`;
+                        setContacts(prev => prev.map((c: Contact) => c.id === from
+                            ? {
+                                ...c,
+                                lastMessage: preview,
+                                timestamp: timeStr,
+                                unread: isActive && focused ? 0 : Math.min(99, (c.unread || 0) + 1),
+                            }
+                            : c));
+                        if (shouldNotifyIncoming(isActive)) {
+                            notifyIncomingMessage({
+                                title: contact?.name || `User ${from.slice(-4)}`,
+                                body: preview,
+                                icon: contact?.avatar,
+                                tag: from,
+                            });
+                        }
                     }
                 } else if (data.type === "action") {
                     handleAction(data.from, data.action);
@@ -268,6 +334,7 @@ export function useMyServerChat(onSwitchMode: () => void) {
         if (!recipientId || !text.trim() || !keyPair) return;
         if (!myDeviceId) return;
         if (isSendingText) return;
+        void requestDesktopNotificationPermission();
         setIsSendingText(true);
         try {
             const { publicKey: recipientJwk } = await MyServerApi.getPublicKey(recipientId);
@@ -335,6 +402,7 @@ export function useMyServerChat(onSwitchMode: () => void) {
         if (!recipientId || !keyPair) return;
         if (!myDeviceId) return;
         if (isSendingFile) return;
+        void requestDesktopNotificationPermission();
         setIsSendingFile(true);
         sendAction('uploading', recipientId);
         const MAX_SIZE = 10 * 1024 * 1024;
@@ -401,7 +469,10 @@ export function useMyServerChat(onSwitchMode: () => void) {
         if (recipientId === contactId) setRecipientId(null);
     };
     
-    const handleSelectContact = (contactId: string) => setRecipientId(contactId);
+    const handleSelectContact = (contactId: string) => {
+        setRecipientId(contactId);
+        setContacts(prev => prev.map((c: Contact) => c.id === contactId ? { ...c, unread: 0 } : c));
+    };
     
     const updateNickname = async (newNickname: string) => {
         if (!myDeviceId || !newNickname.trim()) return;

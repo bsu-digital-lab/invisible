@@ -85,6 +85,8 @@ export interface UserProfile {
   statusEmoji: string;
   statusText: string;
   banner: ProfileBannerId;
+  /** Custom image or GIF used instead of the preset banner gradient. */
+  bannerImage: string | null;
   profileEffect: ProfileEffectId;
   avatarDecoration: AvatarDecorationId;
   badges: ProfileBadgeId[];
@@ -363,11 +365,19 @@ export function createDefaultProfile(
     statusEmoji: "🌙",
     statusText: "",
     banner: "nebula",
+    bannerImage: null,
     profileEffect: "none",
     avatarDecoration: "none",
     badges: ["early"],
     ...overrides,
   };
+}
+
+function sanitizeImageSource(value: unknown): string | null {
+  if (typeof value !== "string" || !value) return null;
+  if (value.startsWith("data:image/")) return value;
+  if (/^https?:\/\//i.test(value)) return value;
+  return null;
 }
 
 export function normalizeProfile(input: Partial<UserProfile> | null | undefined, fallback: UserProfile): UserProfile {
@@ -394,6 +404,10 @@ export function normalizeProfile(input: Partial<UserProfile> | null | undefined,
     statusText:
       typeof input.statusText === "string" ? input.statusText.slice(0, MAX_STATUS_LENGTH) : fallback.statusText,
     banner,
+    bannerImage:
+      input.bannerImage === null
+        ? null
+        : sanitizeImageSource(input.bannerImage) || fallback.bannerImage,
     profileEffect,
     avatarDecoration,
     badges,
