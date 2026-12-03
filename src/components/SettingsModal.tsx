@@ -391,8 +391,8 @@ export function SettingsModal({
                         </div>
                     </div>
 
-                    <div className="mt-6 grid gap-6 sm:grid-cols-[176px_1fr]">
-                        <nav className="flex gap-1 overflow-x-auto pb-1 no-scrollbar sm:flex-col sm:pb-0">
+                    <div className="mt-6 grid gap-6 lg:grid-cols-[176px_1fr]">
+                        <nav className="flex gap-1 overflow-x-auto pb-1 no-scrollbar lg:flex-col lg:pb-0">
                             {tabs.map(({ id, label, icon: Icon }) => (
                                 <button
                                     key={id}
@@ -419,9 +419,9 @@ export function SettingsModal({
 
                         <div className="min-h-[330px]">
                             {tab === "profile" && (
-                                <div className="grid animate-fade-in gap-4 lg:grid-cols-[minmax(0,1fr)_19rem] xl:grid-cols-[minmax(0,1fr)_21rem]">
-                                    <aside className="order-1 lg:order-2">
-                                        <div className="space-y-2 lg:sticky lg:top-4">
+                                <div className="grid animate-fade-in gap-4 md:grid-cols-[16rem_minmax(0,1fr)] lg:grid-cols-[18rem_minmax(0,1fr)] xl:grid-cols-[20rem_minmax(0,1fr)]">
+                                    <aside>
+                                        <div className="space-y-2 md:sticky md:top-4">
                                             <div className="flex items-center justify-between gap-3">
                                                 <div>
                                                     <p className="text-sm font-semibold text-foreground">
@@ -433,7 +433,7 @@ export function SettingsModal({
                                                 </div>
                                                 <span
                                                     className={cn(
-                                                        "hidden shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-medium sm:inline-flex",
+                                                        "hidden shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-medium xl:inline-flex",
                                                         demo
                                                             ? "border-emerald-400/20 bg-emerald-400/10 text-emerald-700 dark:text-emerald-300"
                                                             : "border-amber-400/20 bg-amber-400/10 text-amber-700 dark:text-amber-300",
@@ -443,25 +443,25 @@ export function SettingsModal({
                                                     {demo ? t("profileVisibility") : t("profileLocalOnly")}
                                                 </span>
                                             </div>
-                                            <ProfileShowcase
-                                                profile={{
-                                                    ...draftProfile,
-                                                    nickname: nickname.trim() || draftProfile.nickname,
-                                                    avatar: localAvatar,
-                                                }}
-                                                deviceId={deviceId || "invisible-demo"}
-                                                language={currentLanguage === "en" ? "en" : "ru"}
-                                                t={t}
-                                                isOwn
-                                                online
-                                            />
-                                            <p className="rounded-xl border border-foreground/5 bg-foreground/[0.03] px-3 py-2 text-[10px] leading-relaxed text-muted-foreground/70">
-                                                {t("profileCustomizationHint")}
-                                            </p>
+                                            <div className="md:max-h-[calc(92vh-7rem)] md:overflow-y-auto md:pr-1">
+                                                <ProfileShowcase
+                                                    profile={{
+                                                        ...draftProfile,
+                                                        nickname: nickname.trim() || draftProfile.nickname,
+                                                        avatar: localAvatar,
+                                                    }}
+                                                    deviceId={deviceId || "invisible-demo"}
+                                                    language={currentLanguage === "en" ? "en" : "ru"}
+                                                    t={t}
+                                                    isOwn
+                                                    online
+                                                    compact
+                                                />
+                                            </div>
                                         </div>
                                     </aside>
 
-                                    <div className="order-2 space-y-4 lg:order-1">
+                                    <div className="space-y-4">
                                     <div className="rounded-2xl border border-border/70 bg-foreground/[0.03] p-4">
                                         <div className="flex items-center justify-between gap-4">
                                             <div className="flex min-w-0 items-center gap-3">

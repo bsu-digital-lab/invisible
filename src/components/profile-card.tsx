@@ -82,17 +82,17 @@ export function ProfileShowcase({
 
       <ProfileEffectLayer effect={profile.profileEffect} className="z-[1] opacity-90" />
 
-      <div className="relative z-[2] px-4 pb-5 sm:px-5">
-        <div className="-mt-10 flex items-end gap-3.5">
+      <div className={cn("relative z-[2] px-4 pb-5 sm:px-5", compact && "px-3.5 pb-4")}>
+        <div className={cn("-mt-10 flex items-end gap-3.5", compact && "-mt-8 gap-3")}>
           <div className="relative shrink-0">
             <ProfileAvatar
               src={profile.avatar || avatarDataUri(profile.nickname)}
               alt={profile.nickname}
               decoration={profile.avatarDecoration}
-              className="h-[4.5rem] w-[4.5rem] sm:h-20 sm:w-20"
+              className={compact ? "h-16 w-16" : "h-[4.5rem] w-[4.5rem] sm:h-20 sm:w-20"}
             />
             {profile.statusEmoji && (
-              <span className="absolute -bottom-1 -right-1 z-20 flex h-7 w-7 items-center justify-center rounded-xl border border-white/20 bg-black/60 text-sm shadow-lg backdrop-blur-md">
+              <span className={cn("absolute -bottom-1 -right-1 z-20 flex items-center justify-center rounded-xl border border-white/20 bg-black/60 text-sm shadow-lg backdrop-blur-md", compact ? "h-6 w-6" : "h-7 w-7")}>
                 {profile.statusEmoji}
               </span>
             )}
@@ -119,16 +119,16 @@ export function ProfileShowcase({
           </div>
         </div>
 
-        <div className="mt-3.5 rounded-2xl border border-foreground/[0.07] bg-foreground/[0.025] px-3.5 py-3">
+        <div className={cn("mt-3.5 rounded-2xl border border-foreground/[0.07] bg-foreground/[0.025] px-3.5 py-3", compact && "mt-3 px-3 py-2.5")}>
           <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground/60">
             {t("about")}
           </p>
-          <p className="mt-1 text-sm leading-relaxed text-foreground/85">
+          <p className={cn("mt-1 text-sm leading-relaxed text-foreground/85", compact && "text-[13px] leading-relaxed")}>
             {profile.bio || t("noBio")}
           </p>
         </div>
 
-        <div className="mt-3">
+        <div className={cn("mt-3", compact && "mt-2.5")}>
           <div className="mb-2 flex items-center justify-between">
             <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground/60">
               {t("badges")}
@@ -148,21 +148,23 @@ export function ProfileShowcase({
           )}
         </div>
 
-        <div className="mt-4 flex items-center gap-2 rounded-xl border border-foreground/[0.06] bg-foreground/[0.02] px-3 py-2">
-          <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-500 dark:text-emerald-300" />
-          <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground/70">
-            {deviceId}
-          </span>
-          <button
-            type="button"
-            onClick={handleCopyId}
-            className="flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-1 text-[10px] text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground"
-            title={t("copy")}
-          >
-            {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
-            {copied ? t("copied") : t("copy")}
-          </button>
-        </div>
+        {!compact && (
+          <div className="mt-4 flex items-center gap-2 rounded-xl border border-foreground/[0.06] bg-foreground/[0.02] px-3 py-2">
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-500 dark:text-emerald-300" />
+            <span className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground/70">
+              {deviceId}
+            </span>
+            <button
+              type="button"
+              onClick={handleCopyId}
+              className="flex shrink-0 items-center gap-1 rounded-lg px-1.5 py-1 text-[10px] text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground"
+              title={t("copy")}
+            >
+              {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+              {copied ? t("copied") : t("copy")}
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
