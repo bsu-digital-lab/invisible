@@ -92,7 +92,11 @@ export function MessageInput({
     const textarea = textareaRef.current;
     if (!textarea) return;
     textarea.style.height = "auto";
-    textarea.style.height = `${Math.min(textarea.scrollHeight, 132)}px`;
+    const nextHeight = Math.min(textarea.scrollHeight, 132);
+    textarea.style.height = `${nextHeight}px`;
+    // A single-line textarea can report a couple of extra pixels and show a
+    // scrollbar even when empty. Only show it when the text really overflows.
+    textarea.style.overflowY = textarea.scrollHeight > 132 ? "auto" : "hidden";
   }, [message]);
 
   useEffect(() => {
@@ -530,7 +534,7 @@ export function MessageInput({
             }
             disabled={disabled || uploading}
             rows={1}
-            className="max-h-[132px] min-h-[44px] flex-1 resize-none rounded-2xl border border-foreground/[0.08] bg-foreground/[0.04] px-4 py-3 text-sm leading-relaxed text-foreground outline-none transition placeholder:text-muted-foreground/60 focus:border-violet-400/40 focus:bg-foreground/[0.06] focus:shadow-glow-sm disabled:opacity-50"
+            className="max-h-[132px] min-h-[44px] flex-1 resize-none overflow-y-hidden rounded-2xl border border-foreground/[0.08] bg-foreground/[0.04] px-4 py-3 text-sm leading-relaxed text-foreground outline-none transition placeholder:text-muted-foreground/60 focus:border-violet-400/40 focus:bg-foreground/[0.06] focus:shadow-glow-sm disabled:opacity-50"
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();
