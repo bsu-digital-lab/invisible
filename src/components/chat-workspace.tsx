@@ -138,6 +138,10 @@ export function ChatWorkspace({ chat, onSwitchMode, demo = false }: ChatWorkspac
             onSelectContact={chat.handleSelectContact}
             onDeleteContact={chat.deleteContact}
             onBlockContact={chat.blockContact}
+            onDeleteContacts={chat.deleteContacts}
+            onBlockContacts={chat.blockContacts}
+            onMuteContacts={chat.setContactsMuted}
+            mutedContactIds={chat.mutedContactIds}
             contactActions={chat.contactActions}
             language={chat.language === "en" ? "en" : "ru"}
             t={chat.t}

@@ -4,6 +4,7 @@ import { useLanguage } from '../contexts/LanguageContext';
 import { STORAGE_KEYS } from '../lib/constants';
 import { MyServerApi } from '../lib/apiClient';
 import { createDefaultProfile, loadProfile, saveProfile, type UserProfile } from '../lib/profile';
+import { loadMutedContactIds, saveMutedContactIds } from '../lib/contact-preferences';
 import {
     isAppFocused,
     notifyIncomingMessage,
@@ -74,6 +75,7 @@ export function useMyServerChat(onSwitchMode: () => void) {
     const [isSettingsOpen, setIsSettingsOpen] = useState(false);
     const [contactInput, setContactInput] = useState('');
     const [blockedList, setBlockedList] = useState<string[]>([]);
+    const [mutedContactIds, setMutedContactIds] = useState<string[]>([]);
     const [isInitialized, setIsInitialized] = useState(false);
     const [contactActions, setContactActions] = useState<Record<string, string>>({});
 
@@ -83,6 +85,7 @@ export function useMyServerChat(onSwitchMode: () => void) {
     const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const recipientIdRef = useRef<string | null>(recipientId);
     const contactsRef = useRef<Contact[]>(contacts);
+    const mutedContactIdsRef = useRef<string[]>([]);
 
     useEffect(() => {
         recipientIdRef.current = recipientId;
@@ -91,6 +94,21 @@ export function useMyServerChat(onSwitchMode: () => void) {
     useEffect(() => {
         contactsRef.current = contacts;
     }, [contacts]);
+
+    useEffect(() => {
+        if (!myDeviceId) {
+            mutedContactIdsRef.current = [];
+            setMutedContactIds([]);
+            return;
+        }
+        const stored = loadMutedContactIds(myDeviceId);
+        mutedContactIdsRef.current = stored;
+        setMutedContactIds(stored);
+    }, [myDeviceId]);
+
+    useEffect(() => {
+        mutedContactIdsRef.current = mutedContactIds;
+    }, [mutedContactIds]);
 
     useEffect(() => {
         const clearActiveUnread = () => {
@@ -262,6 +280,7 @@ export function useMyServerChat(onSwitchMode: () => void) {
                     const isActive = recipientIdRef.current === from;
                     const focused = isAppFocused();
                     const contact = contactsRef.current.find((c) => c.id === from);
+                    const isMuted = mutedContactIdsRef.current.includes(from);
                     if (type === "text") {
                         if (!keyPair) return;
                         const plaintext = await decryptMessage(encrypted, keyPair.privateKey);
@@ -275,7 +294,7 @@ export function useMyServerChat(onSwitchMode: () => void) {
                                 unread: isActive && focused ? 0 : Math.min(99, (c.unread || 0) + 1),
                             }
                             : c));
-                        if (shouldNotifyIncoming(isActive)) {
+                        if (!isMuted && shouldNotifyIncoming(isActive)) {
                             notifyIncomingMessage({
                                 title: contact?.name || `User ${from.slice(-4)}`,
                                 body: plaintext,
@@ -299,7 +318,7 @@ export function useMyServerChat(onSwitchMode: () => void) {
                                 unread: isActive && focused ? 0 : Math.min(99, (c.unread || 0) + 1),
                             }
                             : c));
-                        if (shouldNotifyIncoming(isActive)) {
+                        if (!isMuted && shouldNotifyIncoming(isActive)) {
                             notifyIncomingMessage({
                                 title: contact?.name || `User ${from.slice(-4)}`,
                                 body: preview,
@@ -485,10 +504,15 @@ export function useMyServerChat(onSwitchMode: () => void) {
         }
     };
 
-    const deleteContact = (contactId: string) => {
-        setContacts(prev => prev.filter((c: Contact) => c.id !== contactId));
-        if (recipientId === contactId) setRecipientId(null);
-    };
+    const deleteContacts = useCallback((contactIds: string[]) => {
+        const ids = new Set(contactIds);
+        setContacts(prev => prev.filter((c: Contact) => !ids.has(c.id)));
+        setRecipientId(prev => (prev && ids.has(prev) ? null : prev));
+    }, []);
+
+    const deleteContact = useCallback((contactId: string) => {
+        deleteContacts([contactId]);
+    }, [deleteContacts]);
     
     const handleSelectContact = (contactId: string) => {
         setRecipientId(contactId);
@@ -540,19 +564,46 @@ export function useMyServerChat(onSwitchMode: () => void) {
         setMyAvatar(null);
         setMyProfile(createDefaultProfile('', null));
         setBlockedList([]);
+        mutedContactIdsRef.current = [];
+        setMutedContactIds([]);
         setRecipientId(null);
         setIsInitialized(false);
         onSwitchMode();
     };
     
-    const blockContact = async (contactId: string) => {
-        try {
-            await MyServerApi.block(myDeviceId!, contactId);
-            setBlockedList(prev => [...prev, contactId]);
-            setContacts(prev => prev.filter((c: Contact) => c.id !== contactId));
-            if (recipientId === contactId) setRecipientId(null);
-        } catch (err) { console.error(err); }
-    };
+    const blockContacts = useCallback(async (contactIds: string[]) => {
+        if (!myDeviceId || contactIds.length === 0) return;
+        const results = await Promise.allSettled(
+            contactIds.map((contactId) => MyServerApi.block(myDeviceId, contactId)),
+        );
+        const succeeded = contactIds.filter((_, index) => results[index].status === "fulfilled");
+        results.forEach((result, index) => {
+            if (result.status === "rejected") {
+                console.error("Could not block contact", contactIds[index], result.reason);
+            }
+        });
+        if (succeeded.length === 0) return;
+        const ids = new Set(succeeded);
+        setBlockedList(prev => Array.from(new Set([...prev, ...succeeded])));
+        setContacts(prev => prev.filter((c: Contact) => !ids.has(c.id)));
+        setRecipientId(prev => (prev && ids.has(prev) ? null : prev));
+    }, [myDeviceId]);
+
+    const blockContact = useCallback(async (contactId: string) => {
+        await blockContacts([contactId]);
+    }, [blockContacts]);
+
+    const setContactsMuted = useCallback((contactIds: string[], muted: boolean) => {
+        const next = new Set(mutedContactIdsRef.current);
+        contactIds.forEach((contactId) => {
+            if (muted) next.add(contactId);
+            else next.delete(contactId);
+        });
+        const values = [...next];
+        mutedContactIdsRef.current = values;
+        setMutedContactIds(values);
+        if (myDeviceId) saveMutedContactIds(myDeviceId, values);
+    }, [myDeviceId]);
     
     const unblockContact = async (contactId: string) => {
         try {
@@ -652,6 +703,7 @@ export function useMyServerChat(onSwitchMode: () => void) {
         contactInput,
         setContactInput,
         blockedList,
+        mutedContactIds,
         isInitialized,
         
         isInputDisabled: !recipientId || isSendingText || isSendingFile,
@@ -666,13 +718,16 @@ export function useMyServerChat(onSwitchMode: () => void) {
         handleTyping,
         addContact,
         deleteContact,
+        deleteContacts,
         handleSelectContact,
         updateNickname,
         updateAvatar,
         updateProfile,
         handleLogout,
         blockContact,
+        blockContacts,
         unblockContact,
+        setContactsMuted,
         handleExportKeys,
         handleImportKeys,
         downloadDecryptedFile,

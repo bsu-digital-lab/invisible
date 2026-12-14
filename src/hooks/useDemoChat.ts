@@ -5,6 +5,7 @@ import type { Contact, Message } from "./useMyServerChat";
 import { DEMO_DEVICE_ID, DEMO_MY_PROFILE, DEMO_NICKNAME, demoBlocked, demoContacts, demoMessages } from "../lib/demoData";
 import { avatarDataUri } from "../lib/avatar";
 import { createDefaultProfile, loadProfile, saveProfile, type UserProfile } from "../lib/profile";
+import { loadMutedContactIds, saveMutedContactIds } from "../lib/contact-preferences";
 import { base64ToArrayBuffer, arrayBufferToBase64, type EncryptedPackage } from "../lib/crypto";
 import {
   isAppFocused,
@@ -128,11 +129,15 @@ export function useDemoChat(onSwitchMode: () => void) {
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [contactInput, setContactInput] = useState("");
   const [blockedList, setBlockedList] = useState<string[]>(demoBlocked);
+  const [mutedContactIds, setMutedContactIds] = useState<string[]>(() =>
+    loadMutedContactIds(DEMO_DEVICE_ID),
+  );
   const [contactActions, setContactActions] = useState<Record<string, string>>({});
   const [isSending, setIsSending] = useState(false);
 
   const recipientIdRef = useRef<string | null>(recipientId);
   const contactsRef = useRef<Contact[]>(contacts);
+  const mutedContactIdsRef = useRef<string[]>(mutedContactIds);
   const replyTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
 
   useEffect(() => {
@@ -142,6 +147,10 @@ export function useDemoChat(onSwitchMode: () => void) {
   useEffect(() => {
     contactsRef.current = contacts;
   }, [contacts]);
+
+  useEffect(() => {
+    mutedContactIdsRef.current = mutedContactIds;
+  }, [mutedContactIds]);
 
   // The chat that is already open on start is not "unread" — otherwise the
   // demo opens with a badge and a (2) title for a conversation you can see.
@@ -269,7 +278,10 @@ export function useDemoChat(onSwitchMode: () => void) {
           };
           appendIncomingMessage(contactId, reply, replyText);
 
-          if (shouldNotifyIncoming(recipientIdRef.current === contactId)) {
+          if (
+            !mutedContactIdsRef.current.includes(contactId) &&
+            shouldNotifyIncoming(recipientIdRef.current === contactId)
+          ) {
             notifyIncomingMessage({
               title: contact.name,
               body: replyText,
@@ -417,12 +429,15 @@ export function useDemoChat(onSwitchMode: () => void) {
     [contacts],
   );
 
+  const deleteContacts = useCallback((contactIds: string[]) => {
+    const ids = new Set(contactIds);
+    setContacts((prev) => prev.filter((contact) => !ids.has(contact.id)));
+    setRecipientId((prev) => (prev && ids.has(prev) ? null : prev));
+  }, []);
+
   const deleteContact = useCallback(
-    (contactId: string) => {
-      setContacts((prev) => prev.filter((contact) => contact.id !== contactId));
-      if (recipientId === contactId) setRecipientId(null);
-    },
-    [recipientId],
+    (contactId: string) => deleteContacts([contactId]),
+    [deleteContacts],
   );
 
   const handleSelectContact = useCallback((contactId: string) => {
@@ -469,17 +484,34 @@ export function useDemoChat(onSwitchMode: () => void) {
     onSwitchMode();
   }, [onSwitchMode]);
 
+  const blockContacts = useCallback(async (contactIds: string[]) => {
+    const ids = new Set(contactIds);
+    setBlockedList((prev) => Array.from(new Set([...prev, ...contactIds])));
+    setContacts((prev) => prev.filter((contact) => !ids.has(contact.id)));
+    setRecipientId((prev) => (prev && ids.has(prev) ? null : prev));
+  }, []);
+
   const blockContact = useCallback(
     async (contactId: string) => {
-      setBlockedList((prev) => (prev.includes(contactId) ? prev : [...prev, contactId]));
-      setContacts((prev) => prev.filter((contact) => contact.id !== contactId));
-      if (recipientId === contactId) setRecipientId(null);
+      await blockContacts([contactId]);
     },
-    [recipientId],
+    [blockContacts],
   );
 
   const unblockContact = useCallback(async (contactId: string) => {
     setBlockedList((prev) => prev.filter((id) => id !== contactId));
+  }, []);
+
+  const setContactsMuted = useCallback((contactIds: string[], muted: boolean) => {
+    const next = new Set(mutedContactIdsRef.current);
+    contactIds.forEach((id) => {
+      if (muted) next.add(id);
+      else next.delete(id);
+    });
+    const values = [...next];
+    mutedContactIdsRef.current = values;
+    setMutedContactIds(values);
+    saveMutedContactIds(DEMO_DEVICE_ID, values);
   }, []);
 
   const handleExportKeys = useCallback(async (_password: string) => {
@@ -544,6 +576,7 @@ export function useDemoChat(onSwitchMode: () => void) {
     contactInput,
     setContactInput,
     blockedList,
+    mutedContactIds,
     isInitialized,
     isInputDisabled,
 
@@ -557,13 +590,16 @@ export function useDemoChat(onSwitchMode: () => void) {
     handleTyping,
     addContact,
     deleteContact,
+    deleteContacts,
     handleSelectContact,
     updateNickname,
     updateAvatar,
     updateProfile,
     handleLogout,
     blockContact,
+    blockContacts,
     unblockContact,
+    setContactsMuted,
     handleExportKeys,
     handleImportKeys,
     downloadDecryptedFile,
