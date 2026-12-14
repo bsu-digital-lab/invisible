@@ -8,13 +8,18 @@ import {
   Send,
   Square,
   Trash2,
+  Video,
 } from "lucide-react";
 import { cn } from "../lib/utils";
 import { FavoritesPanel } from "./FavoritesPanel";
+import { VideoRecorder } from "./video-recorder";
 
 interface MessageInputProps {
   onSendMessage: (content: string) => void;
-  onSendFile: (file: File, options?: { duration?: number }) => Promise<void>;
+  onSendFile: (
+    file: File,
+    options?: { duration?: number },
+  ) => Promise<boolean | void>;
   onTyping?: (text: string) => void;
   disabled?: boolean;
   t: (key: string) => string;
@@ -73,6 +78,7 @@ export function MessageInput({
   const [recordingTime, setRecordingTime] = useState(0);
   const [pendingVoice, setPendingVoice] = useState<PendingVoice | null>(null);
   const [previewPlaying, setPreviewPlaying] = useState(false);
+  const [isVideoRecorderOpen, setIsVideoRecorderOpen] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -179,8 +185,8 @@ export function MessageInput({
       isSendingRef.current = true;
       setUploading(true);
       try {
-        await onSendFile(file, options);
-        return true;
+        const result = await onSendFile(file, options);
+        return result !== false;
       } catch (error) {
         console.error(error);
         return false;
@@ -586,17 +592,42 @@ export function MessageInput({
             <Send className="h-5 w-5" />
           </button>
         ) : (
-          <button
-            type="button"
-            onClick={startRecording}
-            disabled={disabled || uploading}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-foreground/5 bg-foreground/[0.03] text-muted-foreground transition hover:border-foreground/10 hover:bg-foreground/[0.06] hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
-            aria-label="Record voice message"
-          >
-            <Mic className="h-5 w-5" />
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsVideoRecorderOpen(true)}
+              disabled={disabled || uploading}
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-foreground/5 bg-foreground/[0.03] text-muted-foreground transition hover:border-foreground/10 hover:bg-foreground/[0.06] hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+              aria-label={t("recordVideo") || "Record video message"}
+              title={t("recordVideo") || "Record video message"}
+            >
+              <Video className="h-5 w-5" />
+            </button>
+            <button
+              type="button"
+              onClick={startRecording}
+              disabled={disabled || uploading}
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-foreground/5 bg-foreground/[0.03] text-muted-foreground transition hover:border-foreground/10 hover:bg-foreground/[0.06] hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+              aria-label={t("recordVoice") || "Record voice message"}
+              title={t("recordVoice") || "Record voice message"}
+            >
+              <Mic className="h-5 w-5" />
+            </button>
+          </div>
         )}
       </form>
+
+      {isVideoRecorderOpen && (
+        <VideoRecorder
+          onClose={() => setIsVideoRecorderOpen(false)}
+          onSend={async (file, duration) => {
+            const sent = await handleFile(file, { duration });
+            if (sent) setIsVideoRecorderOpen(false);
+            return sent;
+          }}
+          t={t}
+        />
+      )}
     </div>
   );
 }

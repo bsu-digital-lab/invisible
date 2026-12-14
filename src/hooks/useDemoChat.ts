@@ -38,6 +38,14 @@ function buildDemoReply(contactId: string, context: DemoReplyContext): string {
         "Голосовые — мои любимые. Запиши ещё!",
       ]);
     }
+    if (type.startsWith("video/")) {
+      return pickReply([
+        "Ого, видео! Сейчас посмотрю 🎥",
+        "Класс! Видеосообщение — это круто ✨",
+        "Уже смотрю. Ты отлично выглядишь!",
+        "Видео дошло! Люблю такие сообщения 💜",
+      ]);
+    }
     if (type.startsWith("image/")) {
       return pickReply([
         "Ого, какая картинка! Сохранила в избранное 🔖",
@@ -303,15 +311,17 @@ export function useDemoChat(onSwitchMode: () => void) {
   );
 
   const sendFileMessage = useCallback(
-    async (file: File, options?: { duration?: number }) => {
-      if (!recipientId || isSending) return;
+    async (file: File, options?: { duration?: number }): Promise<boolean> => {
+      if (!recipientId || isSending) return false;
       void requestDesktopNotificationPermission();
       const targetId = recipientId;
       setIsSending(true);
       try {
         await new Promise((resolve) => setTimeout(resolve, 220));
         const isAudio = file.type.startsWith("audio/");
-        const encrypted: EncryptedPackage = isAudio
+        const isVideo = file.type.startsWith("video/");
+        const isMedia = isAudio || isVideo;
+        const encrypted: EncryptedPackage = isMedia
           ? {
               ephemeralPublicKey: {},
               iv: [],
@@ -325,7 +335,7 @@ export function useDemoChat(onSwitchMode: () => void) {
               unencrypted: true,
             };
         const localPreviewUrl =
-          file.type.startsWith("image/") || isAudio
+          file.type.startsWith("image/") || isMedia
             ? URL.createObjectURL(file)
             : undefined;
         const message: Message = {
@@ -338,7 +348,7 @@ export function useDemoChat(onSwitchMode: () => void) {
               name: file.name,
               type: file.type || "application/octet-stream",
               size: file.size,
-              unencrypted: isAudio,
+              unencrypted: isMedia,
               duration: options?.duration,
             },
           },
@@ -349,11 +359,16 @@ export function useDemoChat(onSwitchMode: () => void) {
         appendMessage(
           targetId,
           message,
-          isAudio ? "🎤 Голосовое сообщение" : `📎 ${file.name}`,
+          isAudio
+            ? "🎤 Голосовое сообщение"
+            : isVideo
+              ? "🎥 Видеосообщение"
+              : `📎 ${file.name}`,
         );
         scheduleDemoReply(targetId, {
           file: { name: file.name, type: file.type || "application/octet-stream" },
         });
+        return true;
       } finally {
         setIsSending(false);
       }

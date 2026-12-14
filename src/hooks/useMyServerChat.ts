@@ -288,7 +288,9 @@ export function useMyServerChat(onSwitchMode: () => void) {
                         if (isActive) setMessages(prev => [...prev, newMsg]);
                         const preview = metadata?.type?.startsWith('audio/')
                             ? '🎤 Голосовое сообщение'
-                            : `📎 ${metadata?.name || 'unknown'}`;
+                            : metadata?.type?.startsWith('video/')
+                                ? '🎥 Видеосообщение'
+                                : `📎 ${metadata?.name || 'unknown'}`;
                         setContacts(prev => prev.map((c: Contact) => c.id === from
                             ? {
                                 ...c,
@@ -398,18 +400,22 @@ export function useMyServerChat(onSwitchMode: () => void) {
         URL.revokeObjectURL(url);
     }, [decryptFileData]);
 
-    const sendFileMessage = useCallback(async (file: File, options?: { duration?: number }) => {
-        if (!recipientId || !keyPair) return;
-        if (!myDeviceId) return;
-        if (isSendingFile) return;
+    const sendFileMessage = useCallback(async (file: File, options?: { duration?: number }): Promise<boolean> => {
+        if (!recipientId || !keyPair) return false;
+        if (!myDeviceId) return false;
+        if (isSendingFile) return false;
         void requestDesktopNotificationPermission();
         setIsSendingFile(true);
         sendAction('uploading', recipientId);
         const MAX_SIZE = 10 * 1024 * 1024;
         if (file.size > MAX_SIZE) {
-            alert("File too large. Maximum 10 MB.");
+            alert(
+                file.type.startsWith('video/')
+                    ? 'Видео слишком большое. Максимум 10 МБ. Запишите видео короче.'
+                    : 'File too large. Maximum 10 MB.',
+            );
             setIsSendingFile(false);
-            return;
+            return false;
         }
         try {
             const { publicKey: recipientJwk } = await MyServerApi.getPublicKey(recipientId);
@@ -427,7 +433,9 @@ export function useMyServerChat(onSwitchMode: () => void) {
             const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
             const dateStr = now.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
             const localPreviewUrl =
-                file.type.startsWith('image/') || file.type.startsWith('audio/')
+                file.type.startsWith('image/') ||
+                file.type.startsWith('audio/') ||
+                file.type.startsWith('video/')
                     ? URL.createObjectURL(file)
                     : undefined;
             const newMsg = {
@@ -440,8 +448,21 @@ export function useMyServerChat(onSwitchMode: () => void) {
                 date: dateStr,
             };
             setMessages(prev => [...prev, newMsg]);
-            setContacts(prev => prev.map((c: Contact) => c.id === recipientId ? { ...c, lastMessage: file.type.startsWith('audio/') ? '🎤 Голосовое сообщение' : `📎 ${file.name}`, timestamp: timeStr } : c));
-        } catch (err) { console.error(err); alert("Send failed"); }
+            setContacts(prev => prev.map((c: Contact) => c.id === recipientId ? {
+                ...c,
+                lastMessage: file.type.startsWith('audio/')
+                    ? '🎤 Голосовое сообщение'
+                    : file.type.startsWith('video/')
+                        ? '🎥 Видеосообщение'
+                        : `📎 ${file.name}`,
+                timestamp: timeStr,
+            } : c));
+            return true;
+        } catch (err) {
+            console.error(err);
+            alert("Send failed");
+            return false;
+        }
         finally {
             setIsSendingFile(false);
         }

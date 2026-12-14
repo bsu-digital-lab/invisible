@@ -34,7 +34,7 @@ interface FavoritesPanelProps {
   disabled?: boolean;
   language: "ru" | "en";
   onSendText: (text: string) => void;
-  onSendFile: (file: File) => Promise<void>;
+  onSendFile: (file: File) => Promise<boolean | void>;
   t: (key: string) => string;
 }
 

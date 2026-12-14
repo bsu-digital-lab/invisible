@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { base64ToArrayBuffer, EncryptedPackage } from "../lib/crypto";
 import { VoicePlayer } from "./voice-message";
+import { VideoMessage } from "./video-message";
 
 interface FileMessageProps {
   fileName: string;
@@ -45,23 +46,30 @@ export function FileMessage({
 }: FileMessageProps) {
   const [downloading, setDownloading] = useState(false);
   const [isZoomed, setIsZoomed] = useState(false);
-  const [audioUrl, setAudioUrl] = useState<string | null>(null);
-  const [audioLoading, setAudioLoading] = useState(false);
-  const [audioError, setAudioError] = useState<string | null>(null);
+  const [mediaUrl, setMediaUrl] = useState<string | null>(null);
+  const [mediaLoading, setMediaLoading] = useState(false);
+  const [mediaError, setMediaError] = useState<string | null>(null);
   const blobUrlRef = useRef<string | null>(null);
   const decryptRef = useRef(onDecryptAndGetData);
   decryptRef.current = onDecryptAndGetData;
 
   const isImage = fileType.startsWith("image/");
-  const isAudio = fileType.startsWith("audio/") || /\.(webm|mp3|m4a|ogg|wav|opus)$/i.test(fileName);
+  const isVideo =
+    fileType.startsWith("video/") ||
+    /^video_/i.test(fileName) ||
+    /\.(mp4|mov|m4v|ogv|mkv)$/i.test(fileName);
+  const isAudio =
+    fileType.startsWith("audio/") ||
+    (!isVideo && /\.(webm|mp3|m4a|ogg|wav|opus)$/i.test(fileName));
+  const isMedia = isAudio || isVideo;
   const previewUrl = localPreviewUrl || null;
 
   useEffect(() => {
-    if (!isAudio) return;
+    if (!isMedia) return;
 
     let cancelled = false;
-    setAudioError(null);
-    setAudioLoading(true);
+    setMediaError(null);
+    setMediaLoading(true);
 
     const clearBlob = () => {
       if (blobUrlRef.current) {
@@ -71,8 +79,8 @@ export function FileMessage({
     };
 
     if (localPreviewUrl) {
-      setAudioUrl(localPreviewUrl);
-      setAudioLoading(false);
+      setMediaUrl(localPreviewUrl);
+      setMediaLoading(false);
       return () => {
         cancelled = true;
       };
@@ -84,7 +92,7 @@ export function FileMessage({
       try {
         const ciphertext = encryptedData.ciphertext;
         if (!ciphertext || (typeof ciphertext === "string" && !ciphertext.length)) {
-          throw new Error("Empty audio data");
+          throw new Error("Empty media data");
         }
         const buffer =
           typeof ciphertext === "string"
@@ -97,13 +105,13 @@ export function FileMessage({
         }
         clearBlob();
         blobUrlRef.current = url;
-        setAudioUrl(url);
-        setAudioLoading(false);
+        setMediaUrl(url);
+        setMediaLoading(false);
       } catch (error) {
-        console.error("Could not read audio", error);
+        console.error("Could not read media", error);
         if (!cancelled) {
-          setAudioError("Could not read audio");
-          setAudioLoading(false);
+          setMediaError("Could not read media");
+          setMediaLoading(false);
         }
       }
     } else {
@@ -115,14 +123,14 @@ export function FileMessage({
           const url = URL.createObjectURL(new Blob([buffer], { type: fileType }));
           clearBlob();
           blobUrlRef.current = url;
-          setAudioUrl(url);
+          setMediaUrl(url);
         })
         .catch((error) => {
-          console.error("Audio decryption failed", error);
-          if (!cancelled) setAudioError("Audio decryption failed");
+          console.error("Media decryption failed", error);
+          if (!cancelled) setMediaError("Media decryption failed");
         })
         .finally(() => {
-          if (!cancelled) setAudioLoading(false);
+          if (!cancelled) setMediaLoading(false);
         });
     }
 
@@ -131,7 +139,7 @@ export function FileMessage({
       clearBlob();
     };
   }, [
-    isAudio,
+    isMedia,
     localPreviewUrl,
     encryptedData,
     fileType,
@@ -222,11 +230,69 @@ export function FileMessage({
     );
   }
 
+  if (isVideo) {
+    if (mediaUrl) {
+      return (
+        <VideoMessage
+          src={mediaUrl}
+          fileName={fileName}
+          fileSize={fileSize}
+          isOwn={isOwn}
+          downloading={downloading}
+          onDownload={handleDownload}
+          fallbackDuration={duration ?? metadata?.duration}
+        />
+      );
+    }
+
+    return (
+      <div
+        className={`w-[17rem] max-w-full overflow-hidden rounded-xl border sm:w-[19rem] ${
+          isOwn
+            ? "border-white/15 bg-black/20"
+            : "border-foreground/10 bg-black/30"
+        }`}
+      >
+        <div className="flex aspect-video items-center justify-center bg-black/50">
+          {mediaLoading ? (
+            <Loader2 className="h-6 w-6 animate-spin text-white/60" />
+          ) : (
+            <Film className="h-8 w-8 text-white/50" />
+          )}
+        </div>
+        <div
+          className={`flex items-center justify-between gap-2 px-2.5 py-2 text-[10px] ${
+            isOwn ? "text-white/70" : "text-muted-foreground/70"
+          }`}
+        >
+          <span className="min-w-0 truncate">
+            {mediaError || `${formatSize(fileSize)} · video message`}
+          </span>
+          <button
+            onClick={handleDownload}
+            disabled={downloading}
+            className={`shrink-0 rounded-md p-1 transition ${
+              isOwn
+                ? "text-white/70 hover:bg-white/10 hover:text-white"
+                : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+            }`}
+          >
+            {downloading ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Download className="h-3.5 w-3.5" />
+            )}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (isAudio) {
-    if (audioUrl) {
+    if (mediaUrl) {
       return (
         <VoicePlayer
-          src={audioUrl}
+          src={mediaUrl}
           fileName={fileName}
           fileSize={fileSize}
           isOwn={isOwn}
@@ -248,7 +314,7 @@ export function FileMessage({
             isOwn ? "bg-white/20 text-white" : "bg-violet-500/15 text-violet-500"
           }`}
         >
-          {audioLoading ? (
+          {mediaLoading ? (
             <Loader2 className="h-4 w-4 animate-spin" />
           ) : (
             <Music className="h-4 w-4" />
@@ -274,7 +340,7 @@ export function FileMessage({
               isOwn ? "text-white/70" : "text-muted-foreground/70"
             }`}
           >
-            {audioError || `${formatSize(fileSize)} · voice message`}
+            {mediaError || `${formatSize(fileSize)} · voice message`}
           </p>
         </div>
         <button
@@ -296,7 +362,7 @@ export function FileMessage({
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium text-foreground">{fileName}</p>
         <p className="text-xs text-muted-foreground">{formatSize(fileSize)}</p>
-        {audioError && <p className="text-xs text-red-500">{audioError}</p>}
+        {mediaError && <p className="text-xs text-red-500">{mediaError}</p>}
       </div>
       <button
         onClick={handleDownload}
