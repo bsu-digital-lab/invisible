@@ -9,7 +9,7 @@
 [![React](https://img.shields.io/badge/Frontend-React%2019-61DAFB?logo=react)](https://react.dev)
 [![TypeScript](https://img.shields.io/badge/Language-TypeScript-3178C6?logo=typescript)](https://www.typescriptlang.org)
 [![Rust](https://img.shields.io/badge/Backend-Rust-CE422B?logo=rust)](https://www.rust-lang.org)
-[![Version](https://img.shields.io/badge/Version-0.2.0-orange)](package.json)
+[![Version](https://img.shields.io/badge/Version-0.3.0-orange)](package.json)
 
 </div>
 
