@@ -6,6 +6,18 @@ import { MyServerApi } from '../lib/apiClient';
 import { createDefaultProfile, loadProfile, saveProfile, type UserProfile } from '../lib/profile';
 import { loadMutedContactIds, saveMutedContactIds } from '../lib/contact-preferences';
 import {
+    createClientId,
+    encodeDeleteMessageAction,
+    extractMessageId,
+    formatReplyText,
+    getLastMessagePreview,
+    parseDeleteMessageAction,
+    parseReplyText,
+    type MessageDeleteResult,
+    type MessageDeleteScope,
+    type MessageReply,
+} from '../lib/message-actions';
+import {
     isAppFocused,
     notifyIncomingMessage,
     requestDesktopNotificationPermission,
@@ -40,9 +52,12 @@ export interface Contact {
 
 export interface Message {
     id: string;
+    /** Stable id shared by both sides when the server does not return one. */
+    clientId?: string;
     senderId: string;
     type: 'text' | 'file';
     content?: string;
+    replyTo?: MessageReply;
     fileData?: {
         encrypted?: EncryptedPackage;
         metadata: {
@@ -85,6 +100,7 @@ export function useMyServerChat(onSwitchMode: () => void) {
     const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const recipientIdRef = useRef<string | null>(recipientId);
     const contactsRef = useRef<Contact[]>(contacts);
+    const messagesRef = useRef<Message[]>(messages);
     const mutedContactIdsRef = useRef<string[]>([]);
 
     useEffect(() => {
@@ -94,6 +110,10 @@ export function useMyServerChat(onSwitchMode: () => void) {
     useEffect(() => {
         contactsRef.current = contacts;
     }, [contacts]);
+
+    useEffect(() => {
+        messagesRef.current = messages;
+    }, [messages]);
 
     useEffect(() => {
         if (!myDeviceId) {
@@ -233,17 +253,50 @@ export function useMyServerChat(onSwitchMode: () => void) {
 
     const sendAction = useCallback((action: string, recipient: string) => {
         if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
-            return;
+            return false;
         }
-        wsRef.current.send(JSON.stringify({
-            type: 'action',
-            recipientId: recipient,
-            action: action
-        }));
+        try {
+            wsRef.current.send(JSON.stringify({
+                type: 'action',
+                recipientId: recipient,
+                action: action
+            }));
+            return true;
+        } catch (error) {
+            console.error('Could not send WebSocket action', error);
+            return false;
+        }
+    }, []);
+
+    const removeMessagesFromState = useCallback((ids: string[]) => {
+        if (ids.length === 0) return false;
+        const keys = new Set(ids);
+        const current = messagesRef.current;
+        const next = current.filter((message) =>
+            !keys.has(message.id) && (!message.clientId || !keys.has(message.clientId)),
+        );
+        if (next.length === current.length) return false;
+        messagesRef.current = next;
+        setMessages(next);
+        if (recipientIdRef.current) {
+            const activeId = recipientIdRef.current;
+            setContacts((prev) => prev.map((contact) =>
+                contact.id === activeId
+                    ? { ...contact, lastMessage: getLastMessagePreview(next) }
+                    : contact,
+            ));
+        }
+        return true;
     }, []);
 
     const handleAction = useCallback((from: string, action: string) => {
-        if (contacts.some(c => c.id === from)) {
+        const deleteIds = parseDeleteMessageAction(action);
+        if (deleteIds && deleteIds.length > 0) {
+            removeMessagesFromState(deleteIds);
+            return;
+        }
+
+        if (contactsRef.current.some(c => c.id === from)) {
             setContactActions(prev => ({ ...prev, [from]: action }));
             setTimeout(() => {
                 setContactActions(prev => {
@@ -256,7 +309,7 @@ export function useMyServerChat(onSwitchMode: () => void) {
                 });
             }, 3000);
         }
-    }, [contacts]);
+    }, [removeMessagesFromState]);
 
     useEffect(() => {
         if (!myDeviceId || !keyPair) return;
@@ -284,12 +337,21 @@ export function useMyServerChat(onSwitchMode: () => void) {
                     if (type === "text") {
                         if (!keyPair) return;
                         const plaintext = await decryptMessage(encrypted, keyPair.privateKey);
-                        const newMsg = { id: data.messageId, senderId: from, type: "text" as const, content: plaintext, time: timeStr, date: dateStr };
+                        const parsed = parseReplyText(plaintext);
+                        const newMsg: Message = {
+                            id: data.messageId,
+                            senderId: from,
+                            type: "text" as const,
+                            content: parsed.text,
+                            replyTo: parsed.replyTo,
+                            time: timeStr,
+                            date: dateStr,
+                        };
                         if (isActive) setMessages(prev => [...prev, newMsg]);
                         setContacts(prev => prev.map((c: Contact) => c.id === from
                             ? {
                                 ...c,
-                                lastMessage: plaintext,
+                                lastMessage: parsed.text,
                                 timestamp: timeStr,
                                 unread: isActive && focused ? 0 : Math.min(99, (c.unread || 0) + 1),
                             }
@@ -297,13 +359,14 @@ export function useMyServerChat(onSwitchMode: () => void) {
                         if (!isMuted && shouldNotifyIncoming(isActive)) {
                             notifyIncomingMessage({
                                 title: contact?.name || `User ${from.slice(-4)}`,
-                                body: plaintext,
+                                body: parsed.text,
                                 icon: contact?.avatar,
                                 tag: from,
                             });
                         }
                     } else if (type === "file") {
-                        const newMsg: Message = { id: data.messageId, senderId: from, type: "file" as const, fileData: { encrypted, metadata: metadata || { name: 'unknown', type: 'application/octet-stream', size: 0 } }, time: timeStr, date: dateStr };
+                        const clientId = typeof metadata?.clientId === "string" ? metadata.clientId : undefined;
+                        const newMsg: Message = { id: data.messageId, clientId, senderId: from, type: "file" as const, fileData: { encrypted, metadata: metadata || { name: 'unknown', type: 'application/octet-stream', size: 0 } }, time: timeStr, date: dateStr };
                         if (isActive) setMessages(prev => [...prev, newMsg]);
                         const preview = metadata?.type?.startsWith('audio/')
                             ? '🎤 Голосовое сообщение'
@@ -351,8 +414,9 @@ export function useMyServerChat(onSwitchMode: () => void) {
         typingTimeoutRef.current = setTimeout(() => {}, 2000);
     }, [recipientId, sendAction]);
 
-    const sendTextMessage = useCallback(async (text: string) => {
-        if (!recipientId || !text.trim() || !keyPair) return;
+    const sendTextMessage = useCallback(async (text: string, replyTo?: MessageReply) => {
+        const trimmed = text.trim();
+        if (!recipientId || !trimmed || !keyPair) return;
         if (!myDeviceId) return;
         if (isSendingText) return;
         void requestDesktopNotificationPermission();
@@ -360,14 +424,25 @@ export function useMyServerChat(onSwitchMode: () => void) {
         try {
             const { publicKey: recipientJwk } = await MyServerApi.getPublicKey(recipientId);
             const recipientPubKey = await importPublicKeyJwk(recipientJwk);
-            const encrypted = await encryptMessage(recipientPubKey, text);
-            await MyServerApi.sendMessage(recipientId, encrypted, null, myDeviceId);
+            const clientId = createClientId();
+            const outgoingText = replyTo ? formatReplyText(replyTo, trimmed) : trimmed;
+            const encrypted = await encryptMessage(recipientPubKey, outgoingText);
+            const response = await MyServerApi.sendMessage(recipientId, encrypted, null, myDeviceId);
             const now = new Date();
             const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
             const dateStr = now.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
-            const newMsg = { id: Date.now().toString(), senderId: myDeviceId, type: "text" as const, content: text, time: timeStr, date: dateStr };
+            const newMsg: Message = {
+                id: extractMessageId(response) || clientId,
+                clientId,
+                senderId: myDeviceId,
+                type: "text" as const,
+                content: trimmed,
+                replyTo,
+                time: timeStr,
+                date: dateStr,
+            };
             setMessages(prev => [...prev, newMsg]);
-            setContacts(prev => prev.map((c: Contact) => c.id === recipientId ? { ...c, lastMessage: text, timestamp: timeStr } : c));
+            setContacts(prev => prev.map((c: Contact) => c.id === recipientId ? { ...c, lastMessage: trimmed, timestamp: timeStr } : c));
         } catch (err) { console.error(err); alert("Send failed"); }
         finally {
             setIsSendingText(false);
@@ -419,7 +494,7 @@ export function useMyServerChat(onSwitchMode: () => void) {
         URL.revokeObjectURL(url);
     }, [decryptFileData]);
 
-    const sendFileMessage = useCallback(async (file: File, options?: { duration?: number }): Promise<boolean> => {
+    const sendFileMessage = useCallback(async (file: File, options?: { duration?: number; replyTo?: MessageReply }): Promise<boolean> => {
         if (!recipientId || !keyPair) return false;
         if (!myDeviceId) return false;
         if (isSendingFile) return false;
@@ -441,13 +516,15 @@ export function useMyServerChat(onSwitchMode: () => void) {
             const recipientPubKey = await importPublicKeyJwk(recipientJwk);
             const fileBuffer = await file.arrayBuffer();
             const encrypted = await encryptFile(recipientPubKey, fileBuffer);
+            const clientId = createClientId();
             const metadata = {
                 name: file.name,
                 type: file.type || 'application/octet-stream',
                 size: file.size,
                 duration: options?.duration,
+                clientId,
             };
-            await MyServerApi.sendMessage(recipientId, encrypted, metadata, myDeviceId);
+            const response = await MyServerApi.sendMessage(recipientId, encrypted, metadata, myDeviceId);
             const now = new Date();
             const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
             const dateStr = now.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -457,10 +534,12 @@ export function useMyServerChat(onSwitchMode: () => void) {
                 file.type.startsWith('video/')
                     ? URL.createObjectURL(file)
                     : undefined;
-            const newMsg = {
-                id: Date.now().toString(),
+            const newMsg: Message = {
+                id: extractMessageId(response) || clientId,
+                clientId,
                 senderId: myDeviceId,
                 type: "file" as const,
+                replyTo: options?.replyTo,
                 fileData: { encrypted, metadata },
                 localPreviewUrl,
                 time: timeStr,
@@ -486,6 +565,23 @@ export function useMyServerChat(onSwitchMode: () => void) {
             setIsSendingFile(false);
         }
     }, [recipientId, keyPair, myDeviceId, isSendingFile, sendAction]);
+
+    const deleteMessages = useCallback((ids: string[], scope: MessageDeleteScope): MessageDeleteResult => {
+        if (!recipientId || ids.length === 0) {
+            return { local: false, delivered: false };
+        }
+
+        let local = false;
+        if (scope !== "contact") {
+            local = removeMessagesFromState(ids);
+        }
+
+        const delivered = scope === "self"
+            ? false
+            : sendAction(encodeDeleteMessageAction(ids), recipientId);
+
+        return { local, delivered };
+    }, [recipientId, removeMessagesFromState, sendAction]);
 
     const addContact = async (id: string) => {
         if (!id.trim() || id === myDeviceId) return;
@@ -715,6 +811,7 @@ export function useMyServerChat(onSwitchMode: () => void) {
         startRegistration,
         sendTextMessage,
         sendFileMessage,
+        deleteMessages,
         handleTyping,
         addContact,
         deleteContact,

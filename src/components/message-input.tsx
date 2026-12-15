@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  CornerUpLeft,
   Loader2,
   Mic,
   Paperclip,
@@ -9,8 +10,10 @@ import {
   Square,
   Trash2,
   Video,
+  X,
 } from "lucide-react";
 import { cn } from "../lib/utils";
+import type { MessageReply } from "../lib/message-actions";
 import { FavoritesPanel } from "./FavoritesPanel";
 import { VideoRecorder } from "./video-recorder";
 
@@ -25,6 +28,8 @@ interface MessageInputProps {
   t: (key: string) => string;
   favoritesOwnerId?: string;
   language?: "ru" | "en";
+  replyTo?: MessageReply | null;
+  onCancelReply?: () => void;
 }
 
 interface PendingVoice {
@@ -70,6 +75,8 @@ export function MessageInput({
   t,
   favoritesOwnerId,
   language = "ru",
+  replyTo,
+  onCancelReply,
 }: MessageInputProps) {
   const [message, setMessage] = useState("");
   const [uploading, setUploading] = useState(false);
@@ -423,6 +430,28 @@ export function MessageInput({
       )}
     >
       <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-violet-400/25 to-transparent" />
+
+      {replyTo && (
+        <div className="relative mx-auto mb-2 flex max-w-3xl items-start gap-2 rounded-xl border border-violet-400/20 bg-violet-500/[0.07] px-3 py-2">
+          <CornerUpLeft className="mt-0.5 h-4 w-4 shrink-0 text-violet-600 dark:text-violet-300" />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[11px] font-semibold text-violet-700 dark:text-violet-200">
+              {t("replyTo")}: {replyTo.senderName}
+            </p>
+            <p className="truncate text-xs text-muted-foreground/80">{replyTo.preview}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onCancelReply}
+            className="shrink-0 rounded-lg p-1 text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground"
+            aria-label={t("cancelReply")}
+            title={t("cancelReply")}
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
       <form
         onSubmit={(event) => {
           event.preventDefault();

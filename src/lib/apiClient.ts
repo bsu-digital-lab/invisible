@@ -18,6 +18,8 @@ export interface FileMetadata {
     size: number;
     unencrypted?: boolean;
     duration?: number;
+    /** Client-generated id used for local reply/delete correlation. */
+    clientId?: string;
 }
 
 export interface SendMessageBody {

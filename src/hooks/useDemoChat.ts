@@ -6,6 +6,12 @@ import { DEMO_DEVICE_ID, DEMO_MY_PROFILE, DEMO_NICKNAME, demoBlocked, demoContac
 import { avatarDataUri } from "../lib/avatar";
 import { createDefaultProfile, loadProfile, saveProfile, type UserProfile } from "../lib/profile";
 import { loadMutedContactIds, saveMutedContactIds } from "../lib/contact-preferences";
+import {
+  getLastMessagePreview,
+  type MessageDeleteResult,
+  type MessageDeleteScope,
+  type MessageReply,
+} from "../lib/message-actions";
 import { base64ToArrayBuffer, arrayBufferToBase64, type EncryptedPackage } from "../lib/crypto";
 import {
   isAppFocused,
@@ -298,10 +304,11 @@ export function useDemoChat(onSwitchMode: () => void) {
   );
 
   const sendTextMessage = useCallback(
-    async (text: string) => {
+    async (text: string, replyTo?: MessageReply) => {
       if (!recipientId || !text.trim() || isSending) return;
       void requestDesktopNotificationPermission();
       const targetId = recipientId;
+      const trimmed = text.trim();
       setIsSending(true);
       try {
         await new Promise((resolve) => setTimeout(resolve, 180));
@@ -309,12 +316,13 @@ export function useDemoChat(onSwitchMode: () => void) {
           id: `demo-${Date.now()}`,
           senderId: DEMO_DEVICE_ID,
           type: "text",
-          content: text.trim(),
+          content: trimmed,
+          replyTo,
           time: nowTime(),
           date: "Сегодня",
         };
-        appendMessage(targetId, message, text.trim());
-        scheduleDemoReply(targetId, { text: text.trim() });
+        appendMessage(targetId, message, trimmed);
+        scheduleDemoReply(targetId, { text: trimmed });
       } finally {
         setIsSending(false);
       }
@@ -323,7 +331,7 @@ export function useDemoChat(onSwitchMode: () => void) {
   );
 
   const sendFileMessage = useCallback(
-    async (file: File, options?: { duration?: number }): Promise<boolean> => {
+    async (file: File, options?: { duration?: number; replyTo?: MessageReply }): Promise<boolean> => {
       if (!recipientId || isSending) return false;
       void requestDesktopNotificationPermission();
       const targetId = recipientId;
@@ -354,6 +362,7 @@ export function useDemoChat(onSwitchMode: () => void) {
           id: `demo-file-${Date.now()}`,
           senderId: DEMO_DEVICE_ID,
           type: "file",
+          replyTo: options?.replyTo,
           fileData: {
             encrypted,
             metadata: {
@@ -392,6 +401,32 @@ export function useDemoChat(onSwitchMode: () => void) {
   // *contact* as "typing" whenever the user typed, which looked like the demo
   // contact was writing at the same time as you.
   const handleTyping = useCallback((_text: string) => {}, []);
+
+  const deleteMessages = useCallback(
+    (ids: string[], scope: MessageDeleteScope): MessageDeleteResult => {
+      if (!recipientId || ids.length === 0) {
+        return { local: false, delivered: false };
+      }
+
+      if (scope !== "contact") {
+        const current = messagesMap[recipientId] || [];
+        const keys = new Set(ids);
+        const next = current.filter((message) => !keys.has(message.id));
+        setMessagesMap((prev) => ({ ...prev, [recipientId]: next }));
+        setContacts((prev) =>
+          prev.map((contact) =>
+            contact.id === recipientId
+              ? { ...contact, lastMessage: getLastMessagePreview(next) }
+              : contact,
+          ),
+        );
+      }
+
+      // Demo contacts have no real device, so the remote step is simulated.
+      return { local: scope !== "contact", delivered: scope !== "self" };
+    },
+    [messagesMap, recipientId],
+  );
 
   const addContact = useCallback(
     async (id: string) => {
@@ -587,6 +622,7 @@ export function useDemoChat(onSwitchMode: () => void) {
     startRegistration: async () => {},
     sendTextMessage,
     sendFileMessage,
+    deleteMessages,
     handleTyping,
     addContact,
     deleteContact,

@@ -13,8 +13,9 @@ import { avatarDataUri } from "../lib/avatar";
 import { compressImage } from "../lib/image";
 import { createDefaultProfile, type UserProfile } from "../lib/profile";
 import { initializeNotifications, setUnreadTitle } from "../lib/notifications";
+import { createReplySnapshot, type MessageReply } from "../lib/message-actions";
 import type { useDemoChat } from "../hooks/useDemoChat";
-import type { useMyServerChat } from "../hooks/useMyServerChat";
+import type { Message, useMyServerChat } from "../hooks/useMyServerChat";
 
 type ChatController = ReturnType<typeof useMyServerChat> | ReturnType<typeof useDemoChat>;
 
@@ -54,10 +55,42 @@ function EmptyChat({ t }: { t: (key: string) => string }) {
 
 export function ChatWorkspace({ chat, onSwitchMode, demo = false }: ChatWorkspaceProps) {
   const [profileTarget, setProfileTarget] = useState<ProfileTarget | null>(null);
+  const [replyTarget, setReplyTarget] = useState<Message | null>(null);
   const myProfile = chat.myProfile || createDefaultProfile(chat.myNickname, chat.myAvatar);
   const contact = chat.currentContact
     ? { ...chat.currentContact, action: chat.currentAction || undefined }
     : null;
+
+  useEffect(() => {
+    setReplyTarget(null);
+  }, [chat.recipientId]);
+
+  const buildReply = (): MessageReply | undefined => {
+    if (!replyTarget) return undefined;
+    const senderName =
+      replyTarget.senderId === chat.myDeviceId
+        ? chat.myNickname || chat.t("you")
+        : contact?.name || replyTarget.senderId;
+    return createReplySnapshot(replyTarget, senderName);
+  };
+
+  const replyPreview = replyTarget ? buildReply() ?? null : null;
+
+  const handleSendMessage = (text: string) => {
+    const reply = buildReply();
+    void chat.sendTextMessage(text, reply);
+    setReplyTarget(null);
+  };
+
+  const handleSendFile = async (
+    file: File,
+    options?: { duration?: number },
+  ) => {
+    const reply = buildReply();
+    const sent = await chat.sendFileMessage(file, { ...options, replyTo: reply });
+    if (sent !== false) setReplyTarget(null);
+    return sent;
+  };
   const openOwnProfile = () => {
     setProfileTarget({
       profile: { ...myProfile, nickname: chat.myNickname, avatar: chat.myAvatar },
@@ -217,17 +250,21 @@ export function ChatWorkspace({ chat, onSwitchMode, demo = false }: ChatWorkspac
               onDecryptAndDownloadFile={chat.downloadDecryptedFile}
               onDecryptAndGetFileData={chat.decryptFileData}
               onOpenProfile={openContactProfile}
+              onReply={setReplyTarget}
+              onDeleteMessages={chat.deleteMessages}
               language={chat.language === "en" ? "en" : "ru"}
               t={chat.t}
             />
             <MessageInput
-              onSendMessage={chat.sendTextMessage}
-              onSendFile={chat.sendFileMessage}
+              onSendMessage={handleSendMessage}
+              onSendFile={handleSendFile}
               onTyping={chat.handleTyping}
               disabled={chat.isInputDisabled}
               t={chat.t}
               favoritesOwnerId={chat.myDeviceId || "local"}
               language={chat.language === "en" ? "en" : "ru"}
+              replyTo={replyPreview}
+              onCancelReply={() => setReplyTarget(null)}
             />
           </>
         )}

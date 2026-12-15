@@ -6,6 +6,7 @@ import {
   Image as ImageIcon,
   Link2,
   Loader2,
+  MessageSquare,
   Plus,
   Send,
   Smile,
@@ -17,6 +18,7 @@ import {
   FAVORITE_MAX_FILE_BYTES,
   FAVORITE_MAX_IMAGE_BYTES,
   FAVORITE_MAX_ITEMS,
+  FAVORITES_CHANGED_EVENT,
   favoriteToFile,
   isSupportedFavoriteUrl,
   kindLabel,
@@ -44,6 +46,7 @@ const TABS: Array<{ kind: FavoriteKind; icon: typeof Star }> = [
   { kind: "link", icon: Link2 },
   { kind: "image", icon: ImageIcon },
   { kind: "file", icon: FileIcon },
+  { kind: "message", icon: MessageSquare },
 ];
 
 function formatBytes(bytes: number): string {
@@ -98,6 +101,17 @@ export function FavoritesPanel({
 
   useEffect(() => {
     setItems(loadFavorites(ownerId, language));
+  }, [ownerId, language]);
+
+  useEffect(() => {
+    const handleFavoritesChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ ownerId?: string }>).detail;
+      if (detail?.ownerId && detail.ownerId !== ownerId) return;
+      setItems(loadFavorites(ownerId, language));
+    };
+    window.addEventListener(FAVORITES_CHANGED_EVENT, handleFavoritesChanged);
+    return () =>
+      window.removeEventListener(FAVORITES_CHANGED_EVENT, handleFavoritesChanged);
   }, [ownerId, language]);
 
   useEffect(() => {
@@ -171,7 +185,7 @@ export function FavoritesPanel({
     async (item: FavoriteItem) => {
       if (disabled || busyId) return;
       setError(null);
-      if (item.kind === "sticker" || item.kind === "link") {
+      if (item.kind === "sticker" || item.kind === "link" || item.kind === "message") {
         onSendText(item.value);
         flashSent(item.id);
         return;
@@ -246,7 +260,7 @@ export function FavoritesPanel({
   );
 
   const counts = useMemo(() => {
-    const map: Record<FavoriteKind, number> = { sticker: 0, gif: 0, link: 0, image: 0, file: 0 };
+    const map: Record<FavoriteKind, number> = { sticker: 0, gif: 0, link: 0, image: 0, file: 0, message: 0 };
     for (const item of items) map[item.kind] += 1;
     return map;
   }, [items]);
@@ -302,7 +316,7 @@ export function FavoritesPanel({
             </button>
           </div>
 
-          <div className="grid grid-cols-5 gap-1 border-b border-foreground/5 px-2 py-2">
+          <div className="grid grid-cols-6 gap-1 border-b border-foreground/5 px-2 py-2">
             {TABS.map(({ kind, icon: Icon }) => (
               <button
                 key={kind}
@@ -461,6 +475,43 @@ export function FavoritesPanel({
                 {visibleItems.length === 0 && <EmptyState text={t("favoritesEmptyFiles")} />}
               </div>
             )}
+
+            {tab === "message" && (
+              <div className="space-y-1.5">
+                {visibleItems.map((item) => (
+                  <div
+                    key={item.id}
+                    className="group relative flex items-start gap-2.5 rounded-xl border border-foreground/[0.06] bg-foreground/[0.03] p-2.5"
+                  >
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-cyan-400/10 text-cyan-700 dark:text-cyan-300">
+                      <MessageSquare className="h-4 w-4" />
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleSendItem(item)}
+                      className="min-w-0 flex-1 text-left"
+                      title={item.value}
+                    >
+                      <span className="block truncate text-xs font-medium text-foreground">{item.label}</span>
+                      <span className="mt-0.5 line-clamp-2 whitespace-pre-wrap break-words text-[10px] leading-relaxed text-muted-foreground/70">
+                        {item.value}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSendItem(item)}
+                      className="shrink-0 rounded-lg p-1.5 text-muted-foreground transition hover:bg-violet-500/15 hover:text-violet-700 dark:hover:text-violet-200"
+                      aria-label={t("favoritesSend")}
+                      title={t("favoritesSend")}
+                    >
+                      {sentId === item.id ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Send className="h-3.5 w-3.5" />}
+                    </button>
+                    <RemoveButton onClick={() => removeItem(item.id)} label={t("favoritesRemove")} inline />
+                  </div>
+                ))}
+                {visibleItems.length === 0 && <EmptyState text={t("favoritesEmptyMessages")} />}
+              </div>
+            )}
           </div>
 
           <div className="border-t border-foreground/5 bg-foreground/[0.02] p-3">
@@ -545,6 +596,12 @@ export function FavoritesPanel({
                   {tab === "image" ? t("favoritesAddImage") : t("favoritesAddFile")}
                 </button>
               </div>
+            )}
+
+            {tab === "message" && (
+              <p className="text-[10px] leading-relaxed text-muted-foreground/70">
+                {t("favoritesMessageHint")}
+              </p>
             )}
           </div>
 

@@ -6,7 +6,7 @@
  * data, so it never leaves the device.
  */
 
-export type FavoriteKind = "sticker" | "gif" | "link" | "image" | "file";
+export type FavoriteKind = "sticker" | "gif" | "link" | "image" | "file" | "message";
 
 export interface FavoriteItem {
   id: string;
@@ -18,13 +18,14 @@ export interface FavoriteItem {
   createdAt: number;
 }
 
-export const FAVORITE_KINDS: FavoriteKind[] = ["sticker", "gif", "link", "image", "file"];
+export const FAVORITE_KINDS: FavoriteKind[] = ["sticker", "gif", "link", "image", "file", "message"];
 export const FAVORITE_MAX_FILE_BYTES = 2.5 * 1024 * 1024;
 export const FAVORITE_MAX_IMAGE_BYTES = 2.5 * 1024 * 1024;
 export const FAVORITE_MAX_ITEMS = 80;
 export const FAVORITE_GIF_MAX_BYTES = 4 * 1024 * 1024;
 
 const STORAGE_PREFIX = "invisible-favorites:";
+export const FAVORITES_CHANGED_EVENT = "invisible-favorites-changed";
 
 function svgDataUri(markup: string): string {
   return `data:image/svg+xml;utf8,${encodeURIComponent(markup)}`;
@@ -229,10 +230,31 @@ export function loadFavorites(ownerId: string, language: "ru" | "en" = "ru"): Fa
 export function saveFavorites(ownerId: string, items: FavoriteItem[]): boolean {
   try {
     localStorage.setItem(storageKey(ownerId), JSON.stringify(items.slice(0, FAVORITE_MAX_ITEMS)));
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(
+        new CustomEvent(FAVORITES_CHANGED_EVENT, { detail: { ownerId } }),
+      );
+    }
     return true;
   } catch {
     return false;
   }
+}
+
+/** Saves one chat message to the local "messages" favorites tab. */
+export function addMessageFavorite(
+  ownerId: string,
+  label: string,
+  value: string,
+): boolean {
+  const trimmed = value.trim();
+  if (!trimmed) return false;
+  const items = loadFavorites(ownerId);
+  if (items.length >= FAVORITE_MAX_ITEMS) return false;
+  return saveFavorites(ownerId, [
+    ...items,
+    makeFavorite("message", label, trimmed),
+  ]);
 }
 
 export function makeFavorite(
@@ -319,8 +341,9 @@ export function kindLabel(kind: FavoriteKind, language: "ru" | "en"): string {
     sticker: { ru: "Стикеры", en: "Stickers" },
     gif: { ru: "Гифки", en: "GIFs" },
     link: { ru: "Ссылки", en: "Links" },
-    image: { ru: "Изображения", en: "Images" },
+    image: { ru: "Фото", en: "Images" },
     file: { ru: "Файлы", en: "Files" },
+    message: { ru: "Сообщения", en: "Messages" },
   };
   return labels[kind][language];
 }
