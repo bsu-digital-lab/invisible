@@ -752,6 +752,11 @@
 
 .profile-avatar {
   position: relative;
+  --avatar-radius: 1.4rem;
+}
+
+.avatar-shape-circle {
+  --avatar-radius: 9999px;
 }
 
 .avatar-deco-ring {
@@ -759,7 +764,7 @@
   inset: -5px;
   z-index: 3;
   padding: 2px;
-  border-radius: 1.7rem;
+  border-radius: calc(var(--avatar-radius) + 5px);
   pointer-events: none;
   -webkit-mask:
     linear-gradient(#000 0 0) content-box,
@@ -826,7 +831,7 @@
   position: absolute;
   inset: -7px;
   z-index: 4;
-  border-radius: 1.9rem;
+  border-radius: calc(var(--avatar-radius) + 7px);
   pointer-events: none;
   animation: badge-spin 6s linear infinite;
 }
@@ -841,6 +846,23 @@
   border-radius: 9999px;
   background: #67e8f9;
   box-shadow: 0 0 8px 2px rgba(34, 211, 238, 0.85);
+}
+
+/* Make the orbiting dot travel along the avatar outline instead of a plain circle. */
+@supports (offset-path: inset(0 round 4px)) {
+  .avatar-deco-orbit-wrap {
+    animation: none;
+  }
+
+  .avatar-deco-orbit-dot {
+    top: 0;
+    left: 0;
+    margin-left: 0;
+    offset-path: inset(3px round calc(var(--avatar-radius) + 4px));
+    offset-anchor: center;
+    offset-rotate: 0deg;
+    animation: orbit-dot 6s linear infinite;
+  }
 }
 
 .profile-effect-layer {
@@ -1012,6 +1034,15 @@
 @keyframes badge-spin {
   to {
     transform: rotate(360deg);
+  }
+}
+
+@keyframes orbit-dot {
+  from {
+    offset-distance: 0%;
+  }
+  to {
+    offset-distance: 100%;
   }
 }
 

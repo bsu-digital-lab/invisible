@@ -206,6 +206,7 @@ const translations: Translations = {
  bannerImageHint: { ru: "Своё изображение или GIF вместо готового градиента.", en: "Your own image or GIF instead of a preset gradient." },
  bannerImageLimit: { ru: "JPG, PNG, WebP или GIF. Статичные изображения сжимаются, GIF сохраняет анимацию.", en: "JPG, PNG, WebP or GIF. Static images are compressed, GIFs keep their animation." },
  bannerImageTooLarge: { ru: "Баннер слишком большой. Попробуйте файл поменьше.", en: "The banner is too large. Try a smaller file." },
+ imageUnsupported: { ru: "Выберите изображение в формате JPG, PNG, WebP или GIF.", en: "Choose a JPG, PNG, WebP or GIF image." },
  avatarGifHint: { ru: "JPG, PNG, WebP или GIF. До 2 МБ (GIF — до 1,2 МБ).", en: "JPG, PNG, WebP or GIF. Up to 2 MB (GIF — up to 1.2 MB)." },
  demoReplyInfo: { ru: "Демо-собеседники отвечают сами — сверните окно, чтобы услышать уведомление.", en: "Demo contacts reply on their own — minimize the window to hear the notification." },
 };

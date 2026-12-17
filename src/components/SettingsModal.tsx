@@ -45,7 +45,7 @@ import {
 import { ProfileShowcase } from "./profile-card";
 import { BadgeGlyph } from "./profile-badges";
 import { ProfileAvatar } from "./profile-decor";
-import { readImageAsDataUrl } from "../lib/image";
+import { isSupportedImageFile, readImageAsDataUrl } from "../lib/image";
 import {
     areDesktopNotificationsEnabled,
     areSoundNotificationsEnabled,
@@ -83,6 +83,9 @@ interface SettingsModalProps {
 }
 
 type SettingsTab = "profile" | "appearance" | "privacy" | "keys";
+
+const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif";
+const isGifFile = (file: File) => /^image\/gif$/i.test(file.type) || /\.gif$/i.test(file.name);
 
 export function SettingsModal({
     isOpen,
@@ -182,10 +185,20 @@ export function SettingsModal({
 
     if (!shouldRender) return null;
 
+    const applyBannerChange = (patch: Partial<Pick<UserProfile, "banner" | "bannerImage">>) => {
+        setDraftProfile((prev) => ({ ...prev, ...patch }));
+        onUpdateProfile(patch);
+    };
+
     const handleAvatarChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
         const file = event.target.files?.[0];
-        if (file && file.type.startsWith("image/")) {
-            const isGif = file.type === "image/gif";
+        if (file) {
+            if (!isSupportedImageFile(file)) {
+                alert(t("imageUnsupported"));
+                if (event.target) event.target.value = "";
+                return;
+            }
+            const isGif = isGifFile(file);
             const limit = isGif ? 1.2 * 1024 * 1024 : 2 * 1024 * 1024;
             if (file.size > limit) {
                 alert(t("avatarGifHint"));
@@ -200,7 +213,7 @@ export function SettingsModal({
                 onAvatarChange(image);
             } catch (error) {
                 console.error(error);
-                alert("Failed to compress image");
+                alert(t("imageUnsupported"));
             }
         }
         if (event.target) event.target.value = "";
@@ -208,9 +221,15 @@ export function SettingsModal({
 
     const handleBannerChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
         const file = event.target.files?.[0];
-        if (file && file.type.startsWith("image/")) {
-            const isGif = file.type === "image/gif";
-            const limit = isGif ? 2 * 1024 * 1024 : 6 * 1024 * 1024;
+        if (file) {
+            if (!isSupportedImageFile(file)) {
+                alert(t("imageUnsupported"));
+                if (event.target) event.target.value = "";
+                return;
+            }
+            const isGif = isGifFile(file);
+            // Static images are resized and compressed, so only really huge files are rejected up front.
+            const limit = isGif ? 2 * 1024 * 1024 : 25 * 1024 * 1024;
             if (file.size > limit) {
                 alert(t("bannerImageTooLarge"));
                 if (event.target) event.target.value = "";
@@ -220,7 +239,7 @@ export function SettingsModal({
                 const image = isGif
                     ? await readImageAsDataUrl(file)
                     : await compressImage(file, 1.2, 1280);
-                setDraftProfile((prev) => ({ ...prev, bannerImage: image }));
+                applyBannerChange({ bannerImage: image });
             } catch (error) {
                 console.error(error);
                 alert(t("bannerImageTooLarge"));
@@ -251,16 +270,7 @@ export function SettingsModal({
         setTimeout(() => setSoundTested(false), 1800);
     };
 
-    const handleSaveNickname = () => {
-        if (nickname.trim() && nickname.trim() !== currentNickname) {
-            setDraftProfile((prev) => ({ ...prev, nickname: nickname.trim() }));
-            onUpdateNickname(nickname.trim());
-        }
-        setSaved(true);
-        setTimeout(() => setSaved(false), 2000);
-    };
-
-    const handleSaveProfile = () => {
+    const persistDraftProfile = () => {
         const trimmedNickname = nickname.trim();
         if (trimmedNickname && trimmedNickname !== currentNickname) {
             onUpdateNickname(trimmedNickname);
@@ -275,6 +285,20 @@ export function SettingsModal({
             avatarDecoration: draftProfile.avatarDecoration,
             badges: draftProfile.badges,
         });
+    };
+
+    const handleSaveNickname = () => {
+        if (nickname.trim()) {
+            setDraftProfile((prev) => ({ ...prev, nickname: nickname.trim() }));
+        }
+        // The top "Save" button should not silently discard other profile edits (e.g. an uploaded banner).
+        persistDraftProfile();
+        setSaved(true);
+        setTimeout(() => setSaved(false), 2000);
+    };
+
+    const handleSaveProfile = () => {
+        persistDraftProfile();
         setProfileSaved(true);
         setTimeout(() => setProfileSaved(false), 2200);
     };
@@ -371,7 +395,7 @@ export function SettingsModal({
                                 <Camera className="h-4 w-4" />
                                 <input
                                     type="file"
-                                    accept="image/jpeg,image/png,image/webp,image/gif"
+                                    accept={IMAGE_ACCEPT}
                                     onChange={handleAvatarChange}
                                     className="hidden"
                                 />
@@ -470,7 +494,8 @@ export function SettingsModal({
                                                     alt={nickname || currentNickname}
                                                     decoration={draftProfile.avatarDecoration}
                                                     className="h-14 w-14"
-                                                    imageClassName="rounded-2xl ring-2 ring-foreground/10"
+                                                    radius="1.25rem"
+                                                    imageClassName="ring-2 ring-foreground/10"
                                                 />
                                                 <div className="min-w-0">
                                                     <p className="text-sm font-semibold text-foreground">
@@ -486,7 +511,7 @@ export function SettingsModal({
                                                 {t("uploadAvatar")}
                                                 <input
                                                     type="file"
-                                                    accept="image/jpeg,image/png,image/webp,image/gif"
+                                                    accept={IMAGE_ACCEPT}
                                                     onChange={handleAvatarChange}
                                                     className="hidden"
                                                 />
@@ -657,7 +682,7 @@ export function SettingsModal({
                                                         {t("uploadBanner")}
                                                         <input
                                                             type="file"
-                                                            accept="image/jpeg,image/png,image/webp,image/gif"
+                                                            accept={IMAGE_ACCEPT}
                                                             onChange={handleBannerChange}
                                                             className="hidden"
                                                         />
@@ -665,12 +690,7 @@ export function SettingsModal({
                                                     {draftProfile.bannerImage && (
                                                         <button
                                                             type="button"
-                                                            onClick={() =>
-                                                                setDraftProfile((prev) => ({
-                                                                    ...prev,
-                                                                    bannerImage: null,
-                                                                }))
-                                                            }
+                                                            onClick={() => applyBannerChange({ bannerImage: null })}
                                                             className="inline-flex items-center gap-1.5 rounded-lg border border-red-400/20 bg-red-500/10 px-2.5 py-1.5 text-[10px] font-medium text-red-600 transition hover:bg-red-500/20 dark:text-red-300"
                                                         >
                                                             <X className="h-3 w-3" />
@@ -682,17 +702,16 @@ export function SettingsModal({
 
                                             <div className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-6">
                                                 {PROFILE_BANNERS.map((banner) => {
-                                                    const selected = draftProfile.banner === banner.id;
+                                                    const selected = !draftProfile.bannerImage && draftProfile.banner === banner.id;
                                                     return (
                                                         <button
                                                             key={banner.id}
                                                             type="button"
                                                             onClick={() =>
-                                                                setDraftProfile((prev) => ({
-                                                                    ...prev,
+                                                                applyBannerChange({
                                                                     banner: banner.id,
                                                                     bannerImage: null,
-                                                                }))
+                                                                })
                                                             }
                                                             className={cn(
                                                                 "group rounded-xl border p-1.5 text-left transition",
@@ -807,7 +826,8 @@ export function SettingsModal({
                                                                 alt={decoration.label[currentLanguage === "en" ? "en" : "ru"]}
                                                                 decoration={decoration.id}
                                                                 className="h-9 w-9"
-                                                                imageClassName="rounded-[1rem] ring-2"
+                                                                radius="0.8rem"
+                                                                imageClassName="ring-2"
                                                             />
                                                             <span className="w-full truncate text-center text-[8px] leading-tight font-medium text-muted-foreground">
                                                                 {decoration.label[currentLanguage === "en" ? "en" : "ru"]}

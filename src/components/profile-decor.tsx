@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import {
   getAvatarDecoration,
   type AvatarDecorationId,
@@ -13,6 +14,8 @@ interface ProfileAvatarProps {
   className?: string;
   imageClassName?: string;
   shape?: "square" | "circle";
+  /** Border radius of the avatar image. Decorations use the same shape plus their inset. */
+  radius?: string;
 }
 
 export function ProfileAvatar({
@@ -22,10 +25,12 @@ export function ProfileAvatar({
   className,
   imageClassName,
   shape = "square",
+  radius = "1.4rem",
 }: ProfileAvatarProps) {
   const decorationDef = getAvatarDecoration(decoration);
   const isCircle = shape === "circle";
   const hasDecoration = decorationDef.id !== "none";
+  const avatarRadius = isCircle ? "9999px" : radius;
 
   return (
     <span
@@ -34,6 +39,7 @@ export function ProfileAvatar({
         isCircle && "avatar-shape-circle",
         className,
       )}
+      style={{ "--avatar-radius": avatarRadius } as CSSProperties}
     >
       {hasDecoration && (
         <span
@@ -52,9 +58,9 @@ export function ProfileAvatar({
         alt={alt}
         className={cn(
           "relative z-10 h-full w-full object-cover ring-4 ring-card",
-          isCircle ? "rounded-full" : "rounded-[1.4rem]",
           imageClassName,
         )}
+        style={{ borderRadius: "var(--avatar-radius)" }}
       />
     </span>
   );
