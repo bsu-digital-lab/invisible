@@ -9,7 +9,8 @@ import { ChatWorkspace } from "./components/chat-workspace";
 import { Auth } from "./components/auth/Auth";
 import "./styles/globals.css";
 
-type AuthMode = "my" | "colleague" | "demo";
+type AuthMode = "my" | "colleague" | "demo" | "auth";
+type AuthScreen = "login" | "register";
 
 function MyServerChat({ onSwitchMode }: { onSwitchMode: () => void }) {
     const chat = useMyServerChat(onSwitchMode);
@@ -68,10 +69,16 @@ function App() {
     });
     const [token, setToken] = useState<string | null>(() => localStorage.getItem("token"));
     const [username, setUsername] = useState<string | null>(() => localStorage.getItem("username"));
+    const [authScreen, setAuthScreen] = useState<AuthScreen>("login");
 
     const selectMode = (mode: AuthMode) => {
         localStorage.setItem("authMode", mode);
         setAuthMode(mode);
+    };
+
+    const openAuth = (screen: AuthScreen) => {
+        setAuthScreen(screen);
+        setAuthMode("auth");
     };
 
     const resetMode = () => {
@@ -97,6 +104,8 @@ function App() {
             <WelcomeScreen
                 onStart={() => selectMode("my")}
                 onDemo={() => selectMode("demo")}
+                onLogin={() => openAuth("login")}
+                onRegister={() => openAuth("register")}
                 onColleague={() => selectMode("colleague")}
             />
         );
@@ -104,6 +113,16 @@ function App() {
         content = <DemoChat onSwitchMode={resetMode} />;
     } else if (authMode === "my") {
         content = <MyServerChat onSwitchMode={resetMode} />;
+    } else if (authMode === "auth") {
+        content = (
+            <Auth
+                key={authScreen}
+                demo
+                initialMode={authScreen}
+                onLogin={handleColleagueLogin}
+                onBack={resetMode}
+            />
+        );
     } else if (!token || !username) {
         content = <Auth onLogin={handleColleagueLogin} onBack={resetMode} />;
     } else {

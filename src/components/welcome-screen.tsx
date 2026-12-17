@@ -5,10 +5,12 @@ import {
   Fingerprint,
   Ghost,
   LockKeyhole,
+  LogIn,
   Moon,
   Play,
   ShieldCheck,
   Sun,
+  UserPlus,
   Zap,
 } from "lucide-react";
 import { useTheme } from "next-themes";
@@ -22,6 +24,8 @@ interface WelcomeScreenProps {
   variant?: WelcomeVariant;
   onStart: () => void;
   onDemo?: () => void;
+  onLogin?: () => void;
+  onRegister?: () => void;
   onColleague?: () => void;
   onBack?: () => void;
 }
@@ -44,7 +48,9 @@ const COPY = {
     primary: "Начать",
     registerPrimary: "Создать профиль",
     demo: "Демо-режим",
-    colleague: "У меня есть аккаунт",
+    login: "Войти",
+    register: "Зарегистрироваться",
+    colleague: "Сервер коллеги",
     back: "Назад",
     demoHint: "Демо ничего не отправляет в сеть",
     quote: "Приватность — это не секретность. Это контроль.",
@@ -75,7 +81,9 @@ const COPY = {
     primary: "Get started",
     registerPrimary: "Create profile",
     demo: "Demo mode",
-    colleague: "I already have an account",
+    login: "Log in",
+    register: "Sign up",
+    colleague: "Colleague server",
     back: "Back",
     demoHint: "Demo does not send anything to the network",
     quote: "Privacy is not secrecy. It is control.",
@@ -95,6 +103,8 @@ export function WelcomeScreen({
   variant = "main",
   onStart,
   onDemo,
+  onLogin,
+  onRegister,
   onColleague,
   onBack,
 }: WelcomeScreenProps) {
@@ -207,46 +217,72 @@ export function WelcomeScreen({
               ))}
             </div>
 
-            <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:items-center">
-              <button
-                type="button"
-                onClick={onStart}
-                className="group inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-violet-500 via-indigo-500 to-cyan-400 px-6 py-3.5 text-sm font-semibold text-white shadow-glow transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_0_56px_-12px_rgba(139,92,246,0.85)] active:translate-y-0"
-              >
-                {isRegister ? copy.registerPrimary : copy.primary}
-                <ArrowRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-0.5" />
-              </button>
-
-              {!isRegister && onDemo && (
+            <div className="mt-8 flex flex-col gap-3">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
                 <button
                   type="button"
-                  onClick={onDemo}
-                  className="inline-flex items-center justify-center gap-2 rounded-2xl border border-foreground/10 bg-foreground/5 px-6 py-3.5 text-sm font-semibold text-foreground/90 backdrop-blur-xl transition duration-300 hover:-translate-y-0.5 hover:border-foreground/20 hover:bg-foreground/10"
+                  onClick={onStart}
+                  className="group inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-violet-500 via-indigo-500 to-cyan-400 px-6 py-3.5 text-sm font-semibold text-white shadow-glow transition duration-300 hover:-translate-y-0.5 hover:shadow-[0_0_56px_-12px_rgba(139,92,246,0.85)] active:translate-y-0"
                 >
-                  <Play className="h-4 w-4" />
-                  {copy.demo}
+                  {isRegister ? copy.registerPrimary : copy.primary}
+                  <ArrowRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-0.5" />
                 </button>
-              )}
 
-              {!isRegister && onColleague && (
-                <button
-                  type="button"
-                  onClick={onColleague}
-                  className="text-sm font-medium text-muted-foreground underline-offset-4 transition hover:text-foreground hover:underline"
-                >
-                  {copy.colleague}
-                </button>
-              )}
+                {!isRegister && onDemo && (
+                  <button
+                    type="button"
+                    onClick={onDemo}
+                    className="inline-flex items-center justify-center gap-2 rounded-2xl border border-foreground/10 bg-foreground/5 px-6 py-3.5 text-sm font-semibold text-foreground/90 backdrop-blur-xl transition duration-300 hover:-translate-y-0.5 hover:border-foreground/20 hover:bg-foreground/10"
+                  >
+                    <Play className="h-4 w-4" />
+                    {copy.demo}
+                  </button>
+                )}
 
-              {isRegister && onBack && (
-                <button
-                  type="button"
-                  onClick={onBack}
-                  className="inline-flex items-center justify-center gap-2 rounded-2xl border border-foreground/10 bg-foreground/5 px-6 py-3.5 text-sm font-semibold text-foreground/90 backdrop-blur-xl transition duration-300 hover:-translate-y-0.5 hover:border-foreground/20 hover:bg-foreground/10"
-                >
-                  <ArrowLeft className="h-4 w-4" />
-                  {copy.back}
-                </button>
+                {isRegister && onBack && (
+                  <button
+                    type="button"
+                    onClick={onBack}
+                    className="inline-flex items-center justify-center gap-2 rounded-2xl border border-foreground/10 bg-foreground/5 px-6 py-3.5 text-sm font-semibold text-foreground/90 backdrop-blur-xl transition duration-300 hover:-translate-y-0.5 hover:border-foreground/20 hover:bg-foreground/10"
+                  >
+                    <ArrowLeft className="h-4 w-4" />
+                    {copy.back}
+                  </button>
+                )}
+              </div>
+
+              {!isRegister && (onLogin || onRegister) && (
+                <div className="flex flex-wrap items-center gap-2">
+                  {onLogin && (
+                    <button
+                      type="button"
+                      onClick={onLogin}
+                      className="inline-flex items-center justify-center gap-2 rounded-2xl border border-foreground/10 bg-foreground/[0.035] px-5 py-3 text-sm font-semibold text-foreground/90 backdrop-blur-xl transition duration-300 hover:-translate-y-0.5 hover:border-foreground/20 hover:bg-foreground/10"
+                    >
+                      <LogIn className="h-4 w-4" />
+                      {copy.login}
+                    </button>
+                  )}
+                  {onRegister && (
+                    <button
+                      type="button"
+                      onClick={onRegister}
+                      className="inline-flex items-center justify-center gap-2 rounded-2xl border border-foreground/10 bg-foreground/[0.035] px-5 py-3 text-sm font-semibold text-foreground/90 backdrop-blur-xl transition duration-300 hover:-translate-y-0.5 hover:border-foreground/20 hover:bg-foreground/10"
+                    >
+                      <UserPlus className="h-4 w-4" />
+                      {copy.register}
+                    </button>
+                  )}
+                  {onColleague && (
+                    <button
+                      type="button"
+                      onClick={onColleague}
+                      className="px-2 text-sm font-medium text-muted-foreground underline-offset-4 transition hover:text-foreground hover:underline"
+                    >
+                      {copy.colleague}
+                    </button>
+                  )}
+                </div>
               )}
             </div>
 

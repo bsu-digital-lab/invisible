@@ -23,13 +23,21 @@ const quotes = [
   { text: "Бойтесь тишины, ибо в ней скрывается опасность.", source: "S.T.A.L.K.E.R., сталкер" },
 ];
 
-export function Auth({ onLogin, onBack }: { onLogin: (token: string, username: string) => void; onBack: () => void }) {
-  const [isLogin, setIsLogin] = useState(true);
+interface AuthProps {
+  onLogin: (token: string, username: string) => void;
+  onBack: () => void;
+  initialMode?: "login" | "register";
+  demo?: boolean;
+}
+
+export function Auth({ onLogin, onBack, initialMode = "login", demo = false }: AuthProps) {
+  const [isLogin, setIsLogin] = useState(initialMode !== "register");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [quote, setQuote] = useState(quotes[0]);
   const { theme, setTheme } = useTheme();
 
@@ -46,10 +54,25 @@ export function Auth({ onLogin, onBack }: { onLogin: (token: string, username: s
     e.preventDefault();
     if (!username || !password) {
       setError("Заполните все поля");
+      setNotice("");
       return;
     }
-    setLoading(true);
     setError("");
+    setNotice("");
+
+    if (demo) {
+      setLoading(true);
+      await new Promise((resolve) => window.setTimeout(resolve, 450));
+      setLoading(false);
+      setNotice(
+        isLogin
+          ? "Демо: вход выполнен. Это только предпросмотр экрана — данные никуда не отправляются."
+          : "Демо: аккаунт создан. Это только предпросмотр экрана — данные никуда не отправляются.",
+      );
+      return;
+    }
+
+    setLoading(true);
     try {
       if (isLogin) {
         const userAgent = navigator.userAgent;
@@ -131,6 +154,12 @@ export function Auth({ onLogin, onBack }: { onLogin: (token: string, username: s
               </p>
             </div>
 
+            {demo && (
+              <div className="mb-5 rounded-xl border border-amber-400/40 bg-amber-400/10 px-4 py-2.5 text-center text-xs leading-relaxed text-amber-700 dark:text-amber-200">
+                Демо-режим: экран показан для примера. Данные никуда не отправляются.
+              </div>
+            )}
+
             <form onSubmit={handleSubmit} className="space-y-5">
               <div className="relative">
                 <Mail className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" size={18} />
@@ -162,6 +191,11 @@ export function Auth({ onLogin, onBack }: { onLogin: (token: string, username: s
               </div>
 
               {error && <div className="text-destructive text-sm text-center">{error}</div>}
+              {notice && (
+                <div className="rounded-xl border border-emerald-400/40 bg-emerald-400/10 px-4 py-2.5 text-center text-sm text-emerald-700 dark:text-emerald-300">
+                  {notice}
+                </div>
+              )}
 
               <button
                 type="submit"
@@ -184,7 +218,8 @@ export function Auth({ onLogin, onBack }: { onLogin: (token: string, username: s
 
             <div className="mt-6 text-center">
               <button
-                onClick={() => { setIsLogin(!isLogin); setError(""); setPassword(""); }}
+                type="button"
+                onClick={() => { setIsLogin(!isLogin); setError(""); setNotice(""); setPassword(""); }}
                 className="text-sm text-primary hover:underline"
               >
                 {isLogin ? "Нет аккаунта? Зарегистрируйтесь" : "Уже есть аккаунт? Войдите"}
