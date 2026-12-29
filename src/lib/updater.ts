@@ -19,7 +19,7 @@ export const DEFAULT_AUTO_UPDATE_PREFERENCES: AutoUpdatePreferences = {
     autoDownload: true,
 };
 
-export const FALLBACK_APP_VERSION = "0.3.1";
+export const FALLBACK_APP_VERSION = "0.3.2";
 
 function getDefaultStorage(): PreferenceStorage | null {
     try {
