@@ -6,8 +6,11 @@ import { DEMO_DEVICE_ID, DEMO_MY_PROFILE, DEMO_NICKNAME, demoBlocked, demoContac
 import { avatarDataUri } from "../lib/avatar";
 import { createDefaultProfile, loadProfile, saveProfile, type UserProfile } from "../lib/profile";
 import { loadMutedContactIds, saveMutedContactIds } from "../lib/contact-preferences";
+import { getMessageExpiry } from "../lib/privacy-preferences";
 import {
+  applyReaction,
   getLastMessagePreview,
+  getMessagePreview,
   type MessageDeleteResult,
   type MessageDeleteScope,
   type MessageReply,
@@ -139,16 +142,22 @@ export function useDemoChat(onSwitchMode: () => void) {
     loadMutedContactIds(DEMO_DEVICE_ID),
   );
   const [contactActions, setContactActions] = useState<Record<string, string>>({});
+  const [unreadAnchors, setUnreadAnchors] = useState<Record<string, string>>({});
   const [isSending, setIsSending] = useState(false);
 
   const recipientIdRef = useRef<string | null>(recipientId);
   const contactsRef = useRef<Contact[]>(contacts);
   const mutedContactIdsRef = useRef<string[]>(mutedContactIds);
+  const messagesMapRef = useRef<Record<string, Message[]>>(messagesMap);
   const replyTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
 
   useEffect(() => {
     recipientIdRef.current = recipientId;
   }, [recipientId]);
+
+  useEffect(() => {
+    messagesMapRef.current = messagesMap;
+  }, [messagesMap]);
 
   useEffect(() => {
     contactsRef.current = contacts;
@@ -175,6 +184,33 @@ export function useDemoChat(onSwitchMode: () => void) {
     return () => {
       Object.values(timers).forEach((timer) => clearTimeout(timer));
     };
+  }, []);
+
+  // Remove messages whose disappearing timer has elapsed and refresh chat previews.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const now = Date.now();
+      const previous = messagesMapRef.current;
+      const next: Record<string, Message[]> = { ...previous };
+      const previews: Record<string, string> = {};
+      let changed = false;
+      for (const [contactId, list] of Object.entries(previous)) {
+        if (!list.some((message) => message.expiresAt && message.expiresAt <= now)) continue;
+        const filtered = list.filter((message) => !message.expiresAt || message.expiresAt > now);
+        next[contactId] = filtered;
+        previews[contactId] = getLastMessagePreview(filtered);
+        changed = true;
+      }
+      if (!changed) return;
+      messagesMapRef.current = next;
+      setMessagesMap(next);
+      setContacts((prev) =>
+        prev.map((contact) =>
+          contact.id in previews ? { ...contact, lastMessage: previews[contact.id] } : contact,
+        ),
+      );
+    }, 1000);
+    return () => clearInterval(timer);
   }, []);
 
   // If the reply arrived while the window was unfocused, the badge should
@@ -214,6 +250,12 @@ export function useDemoChat(onSwitchMode: () => void) {
           : contact,
       ),
     );
+    setUnreadAnchors((prev) => {
+      if (!(contactId in prev)) return prev;
+      const next = { ...prev };
+      delete next[contactId];
+      return next;
+    });
   }, []);
 
   const appendIncomingMessage = useCallback(
@@ -236,6 +278,11 @@ export function useDemoChat(onSwitchMode: () => void) {
             : contact,
         ),
       );
+      if (!(isActive && focused)) {
+        setUnreadAnchors((prev) =>
+          prev[contactId] ? prev : { ...prev, [contactId]: message.id },
+        );
+      }
     },
     [],
   );
@@ -279,6 +326,7 @@ export function useDemoChat(onSwitchMode: () => void) {
             senderId: contactId,
             type: "text",
             content: replyText,
+            expiresAt: getMessageExpiry(DEMO_DEVICE_ID),
             time: nowTime(),
             date: "Сегодня",
           };
@@ -318,6 +366,7 @@ export function useDemoChat(onSwitchMode: () => void) {
           type: "text",
           content: trimmed,
           replyTo,
+          expiresAt: getMessageExpiry(DEMO_DEVICE_ID),
           time: nowTime(),
           date: "Сегодня",
         };
@@ -374,6 +423,7 @@ export function useDemoChat(onSwitchMode: () => void) {
             },
           },
           localPreviewUrl,
+          expiresAt: getMessageExpiry(DEMO_DEVICE_ID),
           time: nowTime(),
           date: "Сегодня",
         };
@@ -401,6 +451,98 @@ export function useDemoChat(onSwitchMode: () => void) {
   // *contact* as "typing" whenever the user typed, which looked like the demo
   // contact was writing at the same time as you.
   const handleTyping = useCallback((_text: string) => {}, []);
+
+  const toggleReaction = useCallback((messageId: string, emoji: string) => {
+    if (!recipientId) return;
+    setMessagesMap((prev) => {
+      const list = prev[recipientId] || [];
+      let changed = false;
+      const next = list.map((message) => {
+        if (message.id !== messageId) return message;
+        changed = true;
+        const alreadyReacted = message.reactions?.some(
+          (reaction) => reaction.emoji === emoji && reaction.userIds.includes(DEMO_DEVICE_ID),
+        );
+        return {
+          ...message,
+          reactions: applyReaction(
+            message.reactions,
+            emoji,
+            DEMO_DEVICE_ID,
+            alreadyReacted ? "remove" : "add",
+          ),
+        };
+      });
+      return changed ? { ...prev, [recipientId]: next } : prev;
+    });
+  }, [recipientId]);
+
+  const editMessage = useCallback(async (messageId: string, newText: string): Promise<boolean> => {
+    if (!recipientId) return false;
+    const trimmed = newText.trim();
+    if (!trimmed) return false;
+    const list = messagesMapRef.current[recipientId] || [];
+    const target = list.find((message) => message.id === messageId);
+    if (!target || target.senderId !== DEMO_DEVICE_ID || target.type !== "text") return false;
+    if ((target.content || "") === trimmed) return true;
+
+    const editedAt = Date.now();
+    const next = list.map((message) =>
+      message.id === messageId ? { ...message, content: trimmed, editedAt } : message,
+    );
+    messagesMapRef.current = { ...messagesMapRef.current, [recipientId]: next };
+    setMessagesMap((prev) => ({ ...prev, [recipientId]: next }));
+    setContacts((prev) =>
+      prev.map((contact) =>
+        contact.id === recipientId
+          ? { ...contact, lastMessage: getLastMessagePreview(next) }
+          : contact,
+      ),
+    );
+    return true;
+  }, [recipientId]);
+
+  const forwardMessages = useCallback(async (ids: string[], targetContactId: string): Promise<number> => {
+    const sourceId = recipientIdRef.current;
+    if (!sourceId || !targetContactId || ids.length === 0) return 0;
+    const requested = new Set(ids);
+    const source = (messagesMapRef.current[sourceId] || []).filter((message) => requested.has(message.id));
+    if (source.length === 0) return 0;
+
+    const sourceContact = contactsRef.current.find((contact) => contact.id === sourceId);
+    let forwarded = 0;
+    for (const message of source) {
+      const senderName = message.senderId === DEMO_DEVICE_ID
+        ? (myNickname || t("you"))
+        : (sourceContact?.name || message.senderId);
+      const originalAuthor = message.forwardedFrom || senderName;
+      const newMessage: Message = {
+        id: `demo-fwd-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        senderId: DEMO_DEVICE_ID,
+        type: message.type,
+        forwardedFrom: originalAuthor,
+        expiresAt: getMessageExpiry(DEMO_DEVICE_ID),
+        time: nowTime(),
+        date: "Сегодня",
+      };
+      if (message.type === "text") {
+        newMessage.content = message.content || "";
+      } else if (message.type === "file" && message.fileData) {
+        newMessage.fileData = {
+          encrypted: message.fileData.encrypted,
+          metadata: { ...message.fileData.metadata },
+          file_url: message.fileData.file_url,
+        };
+        newMessage.localPreviewUrl = message.localPreviewUrl;
+      }
+      const preview = message.type === "text" ? (message.content || "") : getMessagePreview(newMessage);
+      appendMessage(targetContactId, newMessage, preview);
+      forwarded += 1;
+    }
+    const firstText = source.find((message) => message.type === "text")?.content;
+    if (firstText) scheduleDemoReply(targetContactId, { text: firstText });
+    return forwarded;
+  }, [appendMessage, myNickname, scheduleDemoReply, t]);
 
   const deleteMessages = useCallback(
     (ids: string[], scope: MessageDeleteScope): MessageDeleteResult => {
@@ -433,6 +575,7 @@ export function useDemoChat(onSwitchMode: () => void) {
       const trimmed = id.trim();
       if (!trimmed || trimmed === DEMO_DEVICE_ID) return;
       if (contacts.some((contact) => contact.id === trimmed)) {
+        recipientIdRef.current = trimmed;
         setRecipientId(trimmed);
         setContactInput("");
         return;
@@ -458,17 +601,52 @@ export function useDemoChat(onSwitchMode: () => void) {
         }),
       };
       setContacts((prev) => [...prev, contact]);
+      recipientIdRef.current = trimmed;
       setRecipientId(trimmed);
       setContactInput("");
     },
     [contacts],
   );
 
+  const removeContactAuxData = useCallback((ids: Set<string>) => {
+    if (ids.size === 0) return;
+    setUnreadAnchors((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const id of ids) {
+        if (id in next) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+    setMessagesMap((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const id of ids) {
+        if (id in next) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      if (changed) messagesMapRef.current = next;
+      return changed ? next : prev;
+    });
+  }, []);
+
   const deleteContacts = useCallback((contactIds: string[]) => {
     const ids = new Set(contactIds);
     setContacts((prev) => prev.filter((contact) => !ids.has(contact.id)));
-    setRecipientId((prev) => (prev && ids.has(prev) ? null : prev));
-  }, []);
+    setRecipientId((prev) => {
+      if (prev && ids.has(prev)) {
+        recipientIdRef.current = null;
+        return null;
+      }
+      return prev;
+    });
+    removeContactAuxData(ids);
+  }, [removeContactAuxData]);
 
   const deleteContact = useCallback(
     (contactId: string) => deleteContacts([contactId]),
@@ -476,6 +654,16 @@ export function useDemoChat(onSwitchMode: () => void) {
   );
 
   const handleSelectContact = useCallback((contactId: string) => {
+    const previous = recipientIdRef.current;
+    if (previous && previous !== contactId) {
+      setUnreadAnchors((prev) => {
+        if (!(previous in prev)) return prev;
+        const next = { ...prev };
+        delete next[previous];
+        return next;
+      });
+    }
+    recipientIdRef.current = contactId;
     setRecipientId(contactId);
     setContacts((prev) =>
       prev.map((contact) =>
@@ -523,8 +711,15 @@ export function useDemoChat(onSwitchMode: () => void) {
     const ids = new Set(contactIds);
     setBlockedList((prev) => Array.from(new Set([...prev, ...contactIds])));
     setContacts((prev) => prev.filter((contact) => !ids.has(contact.id)));
-    setRecipientId((prev) => (prev && ids.has(prev) ? null : prev));
-  }, []);
+    setRecipientId((prev) => {
+      if (prev && ids.has(prev)) {
+        recipientIdRef.current = null;
+        return null;
+      }
+      return prev;
+    });
+    removeContactAuxData(ids);
+  }, [removeContactAuxData]);
 
   const blockContact = useCallback(
     async (contactId: string) => {
@@ -584,6 +779,7 @@ export function useDemoChat(onSwitchMode: () => void) {
   }, []);
 
   const messages = recipientId ? messagesMap[recipientId] || [] : [];
+  const unreadAnchorId = recipientId ? unreadAnchors[recipientId] || null : null;
   const currentContact = useMemo(
     () => (recipientId ? contacts.find((contact) => contact.id === recipientId) || null : null),
     [contacts, recipientId],
@@ -605,6 +801,8 @@ export function useDemoChat(onSwitchMode: () => void) {
     myProfile,
     recipientId,
     messages,
+    messagesByContact: messagesMap,
+    unreadAnchorId,
     contacts,
     isSettingsOpen,
     setIsSettingsOpen,
@@ -622,6 +820,9 @@ export function useDemoChat(onSwitchMode: () => void) {
     startRegistration: async () => {},
     sendTextMessage,
     sendFileMessage,
+    toggleReaction,
+    editMessage,
+    forwardMessages,
     deleteMessages,
     handleTyping,
     addContact,

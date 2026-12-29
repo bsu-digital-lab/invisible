@@ -21,6 +21,7 @@ import {
     ShieldCheck,
     Sparkles,
     Sun,
+    Timer,
     Upload,
     User,
     UserCheck,
@@ -56,6 +57,9 @@ import {
 } from "../lib/notifications";
 import { Switch } from "./ui/switch";
 import { cn } from "../lib/utils";
+import type { PrivacyPreferences } from "../lib/privacy-preferences";
+import type { AutoUpdaterController } from "../hooks/useAutoUpdater";
+import { formatBytes, getUpdateProgressPercent } from "../lib/updater";
 
 interface SettingsModalProps {
     isOpen: boolean;
@@ -80,9 +84,15 @@ interface SettingsModalProps {
     demo?: boolean;
     profile: UserProfile;
     onUpdateProfile: (patch: Partial<Omit<UserProfile, "nickname" | "avatar">>) => void;
+    privacyPreferences: PrivacyPreferences;
+    onUpdatePrivacyPreferences: (patch: Partial<PrivacyPreferences>) => void;
+    onSetPin: (pin: string) => Promise<void>;
+    onRemovePin: () => void;
+    onLockNow?: () => void;
+    updater?: AutoUpdaterController;
 }
 
-type SettingsTab = "profile" | "appearance" | "privacy" | "keys";
+type SettingsTab = "profile" | "appearance" | "privacy" | "updates" | "keys";
 
 const IMAGE_ACCEPT = "image/jpeg,image/png,image/webp,image/gif,.jpg,.jpeg,.png,.webp,.gif";
 const isGifFile = (file: File) => /^image\/gif$/i.test(file.type) || /\.gif$/i.test(file.name);
@@ -110,6 +120,12 @@ export function SettingsModal({
     demo = false,
     profile,
     onUpdateProfile,
+    privacyPreferences,
+    onUpdatePrivacyPreferences,
+    onSetPin,
+    onRemovePin,
+    onLockNow,
+    updater,
 }: SettingsModalProps) {
     const [nickname, setNickname] = useState(currentNickname);
     const [shouldRender, setShouldRender] = useState(false);
@@ -125,6 +141,11 @@ export function SettingsModal({
     const [desktopEnabled, setDesktopEnabled] = useState(areDesktopNotificationsEnabled);
     const [soundTested, setSoundTested] = useState(false);
     const [desktopDenied, setDesktopDenied] = useState(false);
+    const [pinDraft, setPinDraft] = useState("");
+    const [pinConfirm, setPinConfirm] = useState("");
+    const [pinError, setPinError] = useState<string | null>(null);
+    const [pinNotice, setPinNotice] = useState<string | null>(null);
+    const [pinBusy, setPinBusy] = useState(false);
 
     const [passwordPrompt, setPasswordPrompt] = useState<
         | { type: "export"; action: (password: string) => void }
@@ -144,6 +165,10 @@ export function SettingsModal({
                 nickname: currentNickname,
                 avatar,
             });
+            setPinDraft("");
+            setPinConfirm("");
+            setPinError(null);
+            setPinNotice(null);
         } else {
             const timer = setTimeout(() => setShouldRender(false), 220);
             return () => clearTimeout(timer);
@@ -342,14 +367,101 @@ export function SettingsModal({
         if (event.target) event.target.value = "";
     };
 
+    const hasPin = Boolean(privacyPreferences.pinHash && privacyPreferences.pinSalt);
+
+    const handleSetPin = async () => {
+        const pin = pinDraft.trim();
+        if (!/^\d{4,6}$/.test(pin)) {
+            setPinError(t("pinInvalid"));
+            setPinNotice(null);
+            return;
+        }
+        if (pin !== pinConfirm.trim()) {
+            setPinError(t("pinMismatch"));
+            setPinNotice(null);
+            return;
+        }
+        setPinBusy(true);
+        setPinError(null);
+        try {
+            await onSetPin(pin);
+            setPinDraft("");
+            setPinConfirm("");
+            setPinNotice(t("pinSet"));
+        } catch {
+            setPinError(t("pinSetFailed"));
+        } finally {
+            setPinBusy(false);
+        }
+    };
+
+    const handleRemovePin = () => {
+        onRemovePin();
+        setPinDraft("");
+        setPinConfirm("");
+        setPinError(null);
+        setPinNotice(t("pinRemoved"));
+    };
+
+    const handleLockNow = () => {
+        onClose();
+        onLockNow?.();
+    };
+
     const tabs: { id: SettingsTab; label: string; icon: typeof User }[] = [
         { id: "profile", label: t("profile"), icon: User },
         { id: "appearance", label: t("appearance"), icon: Palette },
         { id: "privacy", label: t("privacy"), icon: ShieldCheck },
+        { id: "updates", label: t("updates"), icon: Download },
         { id: "keys", label: t("keys"), icon: KeyRound },
     ];
 
     const activeTheme = currentTheme === "light" ? "light" : "dark";
+    const updateLanguage = currentLanguage === "en" ? "en" : "ru";
+    const updateState = updater?.state;
+    const updatePhase = updateState?.phase ?? "unsupported";
+    const updateVersion = updateState?.update?.version;
+    const updateProgressPercent = updateState
+        ? getUpdateProgressPercent(updateState.progress)
+        : null;
+    const updateStatusLabel = (() => {
+        switch (updatePhase) {
+            case "checking":
+                return t("updateStatusChecking");
+            case "up-to-date":
+                return t("updateStatusUpToDate");
+            case "available":
+                return updateVersion
+                    ? t("updateAvailableVersion").replace("{version}", updateVersion)
+                    : t("updateStatusAvailable");
+            case "downloading":
+                return t("updateStatusDownloading");
+            case "ready":
+                return updateVersion
+                    ? `${t("updateStatusReady")} · v${updateVersion}`
+                    : t("updateStatusReady");
+            case "installing":
+                return t("updateStatusInstalling");
+            case "restart-required":
+                return t("updateStatusRestartRequired");
+            case "error":
+                return t("updateStatusError");
+            case "unsupported":
+                return t("updateStatusUnsupported");
+            default:
+                return t("updateStatusIdle");
+        }
+    })();
+    const updateStatusTone =
+        updatePhase === "error"
+            ? "text-red-600 dark:text-red-300"
+            : updatePhase === "up-to-date" ||
+                updatePhase === "ready" ||
+                updatePhase === "restart-required"
+              ? "text-emerald-600 dark:text-emerald-300"
+              : updatePhase === "available" || updatePhase === "downloading"
+                ? "text-violet-700 dark:text-violet-200"
+                : "text-foreground";
 
     return (
         <div
@@ -1124,6 +1236,178 @@ export function SettingsModal({
                                 <div className="space-y-4 animate-fade-in">
                                     <div className="rounded-2xl border border-border/70 bg-foreground/[0.03] p-4">
                                         <div className="flex items-center gap-2">
+                                            <Timer className="h-4 w-4 text-violet-600 dark:text-violet-300" />
+                                            <p className="text-sm font-semibold text-foreground">
+                                                {t("disappearingMessages")}
+                                            </p>
+                                        </div>
+                                        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                                            {t("disappearingHint")}
+                                        </p>
+                                        <label className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-border/60 bg-background/40 px-3 py-2.5">
+                                            <span className="text-xs font-medium text-foreground">
+                                                {t("disappearingTimer")}
+                                            </span>
+                                            <select
+                                                value={privacyPreferences.disappearingSeconds}
+                                                onChange={(event) =>
+                                                    onUpdatePrivacyPreferences({
+                                                        disappearingSeconds: Number(event.target.value),
+                                                    })
+                                                }
+                                                className="rounded-lg border border-border bg-background/70 px-2.5 py-1.5 text-xs text-foreground outline-none transition focus:border-violet-400/40"
+                                            >
+                                                <option value={0}>{t("disappearingOff")}</option>
+                                                <option value={30}>{t("disappearing30s")}</option>
+                                                <option value={300}>{t("disappearing5m")}</option>
+                                                <option value={3600}>{t("disappearing1h")}</option>
+                                                <option value={86400}>{t("disappearing24h")}</option>
+                                            </select>
+                                        </label>
+                                    </div>
+
+                                    <div className="rounded-2xl border border-border/70 bg-foreground/[0.03] p-4">
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <Lock className="h-4 w-4 text-violet-600 dark:text-violet-300" />
+                                            <p className="text-sm font-semibold text-foreground">
+                                                {t("pinLock")}
+                                            </p>
+                                            <span
+                                                className={cn(
+                                                    "ml-auto rounded-full px-2.5 py-0.5 text-[10px] font-semibold",
+                                                    hasPin
+                                                        ? "border border-emerald-400/20 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                                                        : "border border-border bg-foreground/[0.04] text-muted-foreground",
+                                                )}
+                                            >
+                                                {hasPin ? t("pinActive") : t("pinNotSet")}
+                                            </span>
+                                        </div>
+                                        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                                            {t("pinLockHint")}
+                                        </p>
+
+                                        {hasPin ? (
+                                            <div className="mt-3 space-y-2">
+                                                <label className="flex items-center justify-between gap-3 rounded-xl border border-border/60 bg-background/40 px-3 py-2.5">
+                                                    <span className="text-xs font-medium text-foreground">
+                                                        {t("pinAutoLock")}
+                                                    </span>
+                                                    <select
+                                                        value={privacyPreferences.autoLockMinutes}
+                                                        onChange={(event) =>
+                                                            onUpdatePrivacyPreferences({
+                                                                autoLockMinutes: Number(event.target.value),
+                                                            })
+                                                        }
+                                                        className="rounded-lg border border-border bg-background/70 px-2.5 py-1.5 text-xs text-foreground outline-none transition focus:border-violet-400/40"
+                                                    >
+                                                        <option value={0}>{t("pinAutoLockNever")}</option>
+                                                        <option value={1}>{t("pinAutoLock1")}</option>
+                                                        <option value={5}>{t("pinAutoLock5")}</option>
+                                                        <option value={15}>{t("pinAutoLock15")}</option>
+                                                    </select>
+                                                </label>
+
+                                                <div className="flex items-center justify-between gap-3 rounded-xl border border-border/60 bg-background/40 px-3 py-2.5">
+                                                    <span className="min-w-0">
+                                                        <span className="block text-xs font-medium text-foreground">
+                                                            {t("pinLockOnHide")}
+                                                        </span>
+                                                        <span className="mt-0.5 block text-[10px] leading-relaxed text-muted-foreground/70">
+                                                            {t("pinLockOnHideHint")}
+                                                        </span>
+                                                    </span>
+                                                    <Switch
+                                                        checked={privacyPreferences.lockOnHide}
+                                                        onCheckedChange={(checked) =>
+                                                            onUpdatePrivacyPreferences({ lockOnHide: checked })
+                                                        }
+                                                    />
+                                                </div>
+
+                                                <div className="flex flex-wrap items-center gap-2 pt-1">
+                                                    {onLockNow && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={handleLockNow}
+                                                            className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-500 to-indigo-500 px-3 py-2 text-xs font-medium text-white shadow-glow-sm transition hover:brightness-110"
+                                                        >
+                                                            <Lock className="h-3.5 w-3.5" />
+                                                            {t("lockNow")}
+                                                        </button>
+                                                    )}
+                                                    <button
+                                                        type="button"
+                                                        onClick={handleRemovePin}
+                                                        className="flex items-center gap-1.5 rounded-xl border border-red-400/20 bg-red-500/10 px-3 py-2 text-xs font-medium text-red-600 transition hover:bg-red-500/20 dark:text-red-300"
+                                                    >
+                                                        {t("pinRemove")}
+                                                    </button>
+                                                    {pinNotice && (
+                                                        <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-300">
+                                                            {pinNotice}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            </div>
+                                        ) : (
+                                            <div className="mt-3 space-y-2">
+                                                <div className="grid gap-2 sm:grid-cols-2">
+                                                    <input
+                                                        type="password"
+                                                        inputMode="numeric"
+                                                        autoComplete="new-password"
+                                                        maxLength={6}
+                                                        value={pinDraft}
+                                                        onChange={(event) => {
+                                                            setPinDraft(event.target.value.replace(/\D/g, "").slice(0, 6));
+                                                            setPinError(null);
+                                                            setPinNotice(null);
+                                                        }}
+                                                        placeholder={t("pinNewPlaceholder")}
+                                                        className="w-full rounded-xl border border-border bg-background/70 px-3 py-2.5 text-sm text-foreground outline-none transition placeholder:text-muted-foreground/50 focus:border-violet-400/40 focus:shadow-glow-sm"
+                                                    />
+                                                    <input
+                                                        type="password"
+                                                        inputMode="numeric"
+                                                        autoComplete="new-password"
+                                                        maxLength={6}
+                                                        value={pinConfirm}
+                                                        onChange={(event) => {
+                                                            setPinConfirm(event.target.value.replace(/\D/g, "").slice(0, 6));
+                                                            setPinError(null);
+                                                            setPinNotice(null);
+                                                        }}
+                                                        placeholder={t("pinConfirmPlaceholder")}
+                                                        className="w-full rounded-xl border border-border bg-background/70 px-3 py-2.5 text-sm text-foreground outline-none transition placeholder:text-muted-foreground/50 focus:border-violet-400/40 focus:shadow-glow-sm"
+                                                    />
+                                                </div>
+                                                {pinError && (
+                                                    <p className="text-[11px] text-red-600 dark:text-red-300" role="alert">
+                                                        {pinError}
+                                                    </p>
+                                                )}
+                                                {pinNotice && (
+                                                    <p className="text-[11px] font-medium text-emerald-600 dark:text-emerald-300">
+                                                        {pinNotice}
+                                                    </p>
+                                                )}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => void handleSetPin()}
+                                                    disabled={pinBusy}
+                                                    className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-500 to-indigo-500 px-3.5 py-2 text-xs font-medium text-white shadow-glow-sm transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
+                                                >
+                                                    <Lock className="h-3.5 w-3.5" />
+                                                    {pinBusy ? t("loading") : t("pinSetButton")}
+                                                </button>
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    <div className="rounded-2xl border border-border/70 bg-foreground/[0.03] p-4">
+                                        <div className="flex items-center gap-2">
                                             <UserX className="h-4 w-4 text-red-600 dark:text-red-300" />
                                             <p className="text-sm font-semibold text-foreground">
                                                 {t("blockedUsers")}
@@ -1187,6 +1471,283 @@ export function SettingsModal({
                                             </p>
                                         </div>
                                     </div>
+                                </div>
+                            )}
+
+                            {tab === "updates" && updater && updateState && (
+                                <div className="space-y-4 animate-fade-in">
+                                    <div className="rounded-2xl border border-border/70 bg-foreground/[0.03] p-4">
+                                        <div className="flex items-start justify-between gap-3">
+                                            <div className="flex min-w-0 items-start gap-3">
+                                                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-violet-500/15 text-violet-700 ring-1 ring-violet-400/20 dark:text-violet-200">
+                                                    <RefreshCw
+                                                        className={cn(
+                                                            "h-5 w-5",
+                                                            (updatePhase === "checking" ||
+                                                                updatePhase === "installing") &&
+                                                                "animate-spin",
+                                                        )}
+                                                    />
+                                                </div>
+                                                <div className="min-w-0">
+                                                    <p className="text-sm font-semibold text-foreground">
+                                                        {t("updates")}
+                                                    </p>
+                                                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                                                        {t("updatesHint")}
+                                                    </p>
+                                                </div>
+                                            </div>
+                                            <span className="shrink-0 rounded-full border border-border bg-foreground/[0.04] px-2.5 py-1 text-[10px] font-semibold text-muted-foreground">
+                                                v{updateState.currentVersion}
+                                            </span>
+                                        </div>
+
+                                        <div className="mt-4 grid gap-2 sm:grid-cols-2">
+                                            <div className="rounded-xl border border-border/60 bg-background/40 px-3 py-2.5">
+                                                <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground/60">
+                                                    {t("currentVersion")}
+                                                </p>
+                                                <p className="mt-1 text-sm font-semibold text-foreground">
+                                                    Invisible {updateState.currentVersion}
+                                                </p>
+                                            </div>
+                                            <div className="rounded-xl border border-border/60 bg-background/40 px-3 py-2.5">
+                                                <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground/60">
+                                                    {t("updateStatus")}
+                                                </p>
+                                                <p
+                                                    className={cn(
+                                                        "mt-1 text-xs font-medium leading-snug",
+                                                        updateStatusTone,
+                                                    )}
+                                                >
+                                                    {updateStatusLabel}
+                                                </p>
+                                            </div>
+                                        </div>
+
+                                        {updateState.update?.body && (
+                                            <div className="mt-3 rounded-xl border border-border/60 bg-background/40 p-3">
+                                                <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground/60">
+                                                    {t("updateNotes")}
+                                                </p>
+                                                <p className="mt-1.5 max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-muted-foreground">
+                                                    {updateState.update.body}
+                                                </p>
+                                            </div>
+                                        )}
+
+                                        {updateState.error && (
+                                            <div
+                                                className="mt-3 flex items-start gap-2 rounded-xl border border-red-400/20 bg-red-500/10 px-3 py-2.5 text-[11px] leading-relaxed text-red-600 dark:text-red-300"
+                                                role="alert"
+                                            >
+                                                <span className="shrink-0 font-semibold">
+                                                    {updatePhase === "error"
+                                                        ? t("updateStatusError")
+                                                        : t("updateErrorTitle")}
+                                                    :
+                                                </span>
+                                                <span className="min-w-0 break-words">
+                                                    {updateState.error}
+                                                </span>
+                                            </div>
+                                        )}
+
+                                        {(updatePhase === "downloading" ||
+                                            updatePhase === "installing") && (
+                                            <div className="mt-3 rounded-xl border border-violet-400/15 bg-violet-500/[0.06] p-3">
+                                                <div className="flex items-center justify-between gap-3 text-[11px]">
+                                                    <span className="font-medium text-foreground">
+                                                        {updatePhase === "installing"
+                                                            ? t("updateStatusInstalling")
+                                                            : t("updateStatusDownloading")}
+                                                    </span>
+                                                    <span className="text-muted-foreground">
+                                                        {updateProgressPercent !== null
+                                                            ? `${updateProgressPercent}%`
+                                                            : ""}
+                                                    </span>
+                                                </div>
+                                                <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-foreground/10">
+                                                    <div
+                                                        className="h-full rounded-full bg-gradient-to-r from-violet-500 to-cyan-400 transition-[width] duration-200"
+                                                        style={{
+                                                            width: `${
+                                                                updateProgressPercent ??
+                                                                (updatePhase === "installing"
+                                                                    ? 100
+                                                                    : 10)
+                                                            }%`,
+                                                        }}
+                                                    />
+                                                </div>
+                                                <p className="mt-1.5 text-[10px] text-muted-foreground/70">
+                                                    {formatBytes(
+                                                        updateState.progress.downloaded,
+                                                        updateLanguage,
+                                                    )}
+                                                    {updateState.progress.total !== null
+                                                        ? ` / ${formatBytes(
+                                                              updateState.progress.total,
+                                                              updateLanguage,
+                                                          )}`
+                                                        : ""}
+                                                </p>
+                                            </div>
+                                        )}
+
+                                        {updatePhase === "ready" && (
+                                            <div className="mt-3 rounded-xl border border-emerald-400/20 bg-emerald-500/10 p-3 text-[11px] leading-relaxed text-emerald-700 dark:text-emerald-200">
+                                                {t("updateReadyHint")}
+                                            </div>
+                                        )}
+
+                                        {updateState.isDesktop && (
+                                            <div className="mt-4 flex flex-wrap items-center gap-2">
+                                                {updatePhase === "checking" && (
+                                                    <button
+                                                        type="button"
+                                                        disabled
+                                                        className="flex items-center gap-1.5 rounded-xl border border-border bg-foreground/5 px-3.5 py-2 text-xs font-medium text-muted-foreground opacity-70"
+                                                    >
+                                                        <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                                                        {t("checkingForUpdates")}
+                                                    </button>
+                                                )}
+                                                {(updatePhase === "idle" ||
+                                                    updatePhase === "up-to-date" ||
+                                                    updatePhase === "error") && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() =>
+                                                            void updater.checkForUpdates({ manual: true })
+                                                        }
+                                                        className="flex items-center gap-1.5 rounded-xl border border-border bg-foreground/5 px-3.5 py-2 text-xs font-medium text-foreground/90 transition hover:bg-foreground/10"
+                                                    >
+                                                        <RefreshCw className="h-3.5 w-3.5" />
+                                                        {t("checkForUpdates")}
+                                                    </button>
+                                                )}
+                                                {updatePhase === "available" && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => void updater.downloadUpdate()}
+                                                        className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-500 to-indigo-500 px-3.5 py-2 text-xs font-medium text-white shadow-glow-sm transition hover:brightness-110"
+                                                    >
+                                                        <Download className="h-3.5 w-3.5" />
+                                                        {updateState.error
+                                                            ? t("retryDownload")
+                                                            : t("downloadUpdate")}
+                                                    </button>
+                                                )}
+                                                {updatePhase === "downloading" && (
+                                                    <button
+                                                        type="button"
+                                                        disabled
+                                                        className="flex items-center gap-1.5 rounded-xl border border-border bg-foreground/5 px-3.5 py-2 text-xs font-medium text-muted-foreground opacity-70"
+                                                    >
+                                                        <Download className="h-3.5 w-3.5" />
+                                                        {t("updateStatusDownloading")}
+                                                    </button>
+                                                )}
+                                                {updatePhase === "ready" && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => void updater.installUpdate()}
+                                                        className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-500 to-indigo-500 px-3.5 py-2 text-xs font-medium text-white shadow-glow-sm transition hover:brightness-110"
+                                                    >
+                                                        <Sparkles className="h-3.5 w-3.5" />
+                                                        {t("installAndRestart")}
+                                                    </button>
+                                                )}
+                                                {updatePhase === "installing" && (
+                                                    <button
+                                                        type="button"
+                                                        disabled
+                                                        className="flex items-center gap-1.5 rounded-xl border border-border bg-foreground/5 px-3.5 py-2 text-xs font-medium text-muted-foreground opacity-70"
+                                                    >
+                                                        <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                                                        {t("updateStatusInstalling")}
+                                                    </button>
+                                                )}
+                                                {updatePhase === "restart-required" && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => void updater.relaunchApp()}
+                                                        className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-500 to-indigo-500 px-3.5 py-2 text-xs font-medium text-white shadow-glow-sm transition hover:brightness-110"
+                                                    >
+                                                        <RefreshCw className="h-3.5 w-3.5" />
+                                                        {t("restartApp")}
+                                                    </button>
+                                                )}
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    <div className="rounded-2xl border border-border/70 bg-foreground/[0.03] p-4">
+                                        <div className="flex items-center gap-2">
+                                            <Sparkles className="h-4 w-4 text-violet-600 dark:text-violet-300" />
+                                            <p className="text-sm font-semibold text-foreground">
+                                                {t("updateAutoTitle")}
+                                            </p>
+                                        </div>
+                                        <div className="mt-3 space-y-2">
+                                            <div className="flex items-center justify-between gap-3 rounded-xl border border-border/60 bg-background/40 px-3 py-2.5">
+                                                <span className="min-w-0">
+                                                    <span className="block text-xs font-medium text-foreground">
+                                                        {t("updateAutoCheck")}
+                                                    </span>
+                                                    <span className="mt-0.5 block text-[10px] leading-relaxed text-muted-foreground/70">
+                                                        {t("updateAutoCheckHint")}
+                                                    </span>
+                                                </span>
+                                                <Switch
+                                                    checked={updateState.autoCheck}
+                                                    disabled={!updateState.isDesktop}
+                                                    onCheckedChange={(checked) =>
+                                                        updater.updatePreferences({
+                                                            autoCheck: checked,
+                                                        })
+                                                    }
+                                                />
+                                            </div>
+                                            <div className="flex items-center justify-between gap-3 rounded-xl border border-border/60 bg-background/40 px-3 py-2.5">
+                                                <span className="min-w-0">
+                                                    <span className="block text-xs font-medium text-foreground">
+                                                        {t("updateAutoDownload")}
+                                                    </span>
+                                                    <span className="mt-0.5 block text-[10px] leading-relaxed text-muted-foreground/70">
+                                                        {t("updateAutoDownloadHint")}
+                                                    </span>
+                                                </span>
+                                                <Switch
+                                                    checked={updateState.autoDownload}
+                                                    disabled={!updateState.isDesktop}
+                                                    onCheckedChange={(checked) =>
+                                                        updater.updatePreferences({
+                                                            autoDownload: checked,
+                                                        })
+                                                    }
+                                                />
+                                            </div>
+                                        </div>
+                                    </div>
+
+                                    {!updateState.isDesktop && (
+                                        <div className="flex items-start gap-3 rounded-2xl border border-cyan-400/15 bg-cyan-400/5 p-4">
+                                            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-cyan-700 dark:text-cyan-300" />
+                                            <div>
+                                                <p className="text-xs font-medium text-cyan-700 dark:text-cyan-200">
+                                                    {t("updateStatusUnsupported")}
+                                                </p>
+                                                <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                                                    {t("updateDesktopOnly")}
+                                                </p>
+                                            </div>
+                                        </div>
+                                    )}
                                 </div>
                             )}
 

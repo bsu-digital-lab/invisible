@@ -8,6 +8,8 @@
     "core:default",
     "dialog:default",
     "notification:default",
+    "updater:default",
+    "process:default",
     "fs:default",
     "fs:allow-read-file",
     "fs:allow-write-file",

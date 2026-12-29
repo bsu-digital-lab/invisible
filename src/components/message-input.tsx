@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Check,
   CornerUpLeft,
   Loader2,
   Mic,
   Paperclip,
   Pause,
+  Pencil,
   Play,
   Send,
   Square,
@@ -30,6 +32,11 @@ interface MessageInputProps {
   language?: "ru" | "en";
   replyTo?: MessageReply | null;
   onCancelReply?: () => void;
+  /** Controlled draft value (persisted per chat by the workspace). */
+  draft?: string;
+  onDraftChange?: (value: string) => void;
+  editing?: { id: string } | null;
+  onCancelEdit?: () => void;
 }
 
 interface PendingVoice {
@@ -77,8 +84,18 @@ export function MessageInput({
   language = "ru",
   replyTo,
   onCancelReply,
+  draft,
+  onDraftChange,
+  editing,
+  onCancelEdit,
 }: MessageInputProps) {
-  const [message, setMessage] = useState("");
+  const [internalMessage, setInternalMessage] = useState("");
+  const message = draft !== undefined ? draft : internalMessage;
+  const setMessage = useCallback((value: string) => {
+    if (draft !== undefined) onDraftChange?.(value);
+    else setInternalMessage(value);
+  }, [draft, onDraftChange]);
+  const isEditing = Boolean(editing);
   const [uploading, setUploading] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
@@ -111,6 +128,18 @@ export function MessageInput({
     // scrollbar even when empty. Only show it when the text really overflows.
     textarea.style.overflowY = textarea.scrollHeight > 132 ? "auto" : "hidden";
   }, [message]);
+
+  useEffect(() => {
+    if (!editing) return;
+    const timer = setTimeout(() => {
+      const textarea = textareaRef.current;
+      if (!textarea) return;
+      textarea.focus();
+      const end = textarea.value.length;
+      textarea.setSelectionRange(end, end);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [editing?.id]);
 
   useEffect(() => {
     if (!pendingVoice) {
@@ -165,7 +194,7 @@ export function MessageInput({
   const handleTyping = useCallback(
     (value: string) => {
       setMessage(value);
-      if (!onTyping) return;
+      if (!onTyping || isEditing) return;
 
       const now = Date.now();
       if (now - lastTypingSentRef.current > 1000) {
@@ -183,12 +212,12 @@ export function MessageInput({
       if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
       typingTimerRef.current = setTimeout(() => {}, 3000);
     },
-    [onTyping],
+    [isEditing, onTyping, setMessage],
   );
 
   const handleFile = useCallback(
     async (file: File, options?: { duration?: number }): Promise<boolean> => {
-      if (disabled || isSendingRef.current) return false;
+      if (disabled || isEditing || isSendingRef.current) return false;
       isSendingRef.current = true;
       setUploading(true);
       try {
@@ -202,10 +231,10 @@ export function MessageInput({
         isSendingRef.current = false;
       }
     },
-    [disabled, onSendFile],
+    [disabled, isEditing, onSendFile],
   );
 
-  const canAttach = !disabled && !isRecording && !pendingVoice;
+  const canAttach = !disabled && !isEditing && !isRecording && !pendingVoice;
 
   const handlePaste = useCallback(
     (event: React.ClipboardEvent) => {
@@ -261,7 +290,7 @@ export function MessageInput({
   }, []);
 
   const startRecording = useCallback(async () => {
-    if (disabled || isRecording || pendingVoice) return;
+    if (disabled || isEditing || isRecording || pendingVoice) return;
     if (
       typeof MediaRecorder === "undefined" ||
       !navigator.mediaDevices?.getUserMedia
@@ -358,6 +387,7 @@ export function MessageInput({
     }
   }, [
     disabled,
+    isEditing,
     isRecording,
     pendingVoice,
     onTyping,
@@ -412,12 +442,15 @@ export function MessageInput({
     if (disabled) return;
     if (message.trim() && !uploading && !isRecording) {
       onSendMessage(message.trim());
-      setMessage("");
-      if (onTyping) onTyping("");
+      if (!isEditing) {
+        setMessage("");
+        if (onTyping) onTyping("");
+      }
     }
-  }, [disabled, message, uploading, isRecording, onSendMessage, onTyping]);
+  }, [disabled, isEditing, message, uploading, isRecording, onSendMessage, onTyping, setMessage]);
 
-  const isBusy = uploading || isRecording || Boolean(pendingVoice) || disabled;
+  const isBusy = uploading || isRecording || Boolean(pendingVoice) || disabled || isEditing;
+  const controlsBusy = isBusy || uploading;
 
   return (
     <div
@@ -431,7 +464,28 @@ export function MessageInput({
     >
       <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-violet-400/25 to-transparent" />
 
-      {replyTo && (
+      {isEditing && (
+        <div className="relative mx-auto mb-2 flex max-w-3xl items-center gap-2 rounded-xl border border-cyan-400/25 bg-cyan-500/[0.07] px-3 py-2">
+          <Pencil className="h-4 w-4 shrink-0 text-cyan-700 dark:text-cyan-200" />
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-[11px] font-semibold text-cyan-800 dark:text-cyan-100">
+              {t("editingMessage")}
+            </p>
+            <p className="truncate text-xs text-muted-foreground/80">{t("editMessageHint")}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onCancelEdit}
+            className="shrink-0 rounded-lg p-1 text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground"
+            aria-label={t("cancelEdit")}
+            title={t("cancelEdit")}
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {replyTo && !isEditing && (
         <div className="relative mx-auto mb-2 flex max-w-3xl items-start gap-2 rounded-xl border border-violet-400/20 bg-violet-500/[0.07] px-3 py-2">
           <CornerUpLeft className="mt-0.5 h-4 w-4 shrink-0 text-violet-600 dark:text-violet-300" />
           <div className="min-w-0 flex-1">
@@ -466,7 +520,7 @@ export function MessageInput({
             if (event.target.files?.[0]) handleFile(event.target.files[0]);
             if (fileInputRef.current) fileInputRef.current.value = "";
           }}
-          disabled={isBusy}
+          disabled={controlsBusy}
           className="hidden"
           id="file-input"
         />
@@ -474,7 +528,7 @@ export function MessageInput({
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
-          disabled={isBusy}
+          disabled={controlsBusy}
           className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-foreground/5 bg-foreground/[0.03] text-muted-foreground transition hover:border-foreground/10 hover:bg-foreground/[0.06] hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
           aria-label="Attach file"
         >
@@ -565,11 +619,13 @@ export function MessageInput({
             placeholder={
               uploading
                 ? t("uploadingFile")
-                : t("typeMessage") || "Сообщение..."
+                : isEditing
+                  ? t("editMessagePlaceholder")
+                  : t("typeMessage") || "Сообщение..."
             }
             disabled={disabled || uploading}
             rows={1}
-            className="max-h-[132px] min-h-[44px] flex-1 resize-none overflow-y-hidden rounded-2xl border border-foreground/[0.08] bg-foreground/[0.04] px-4 py-3 text-sm leading-relaxed text-foreground outline-none transition placeholder:text-muted-foreground/60 focus:border-violet-400/40 focus:bg-foreground/[0.06] focus:shadow-glow-sm disabled:opacity-50"
+            className="max-h-[132px] min-h-[44px] min-w-0 flex-1 resize-none overflow-y-hidden rounded-2xl border border-foreground/[0.08] bg-foreground/[0.04] px-4 py-3 text-sm leading-relaxed text-foreground outline-none transition placeholder:text-muted-foreground/60 focus:border-violet-400/40 focus:bg-foreground/[0.06] focus:shadow-glow-sm disabled:opacity-50"
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey) {
                 event.preventDefault();
@@ -581,7 +637,7 @@ export function MessageInput({
 
         <FavoritesPanel
           ownerId={favoritesOwnerId || "local"}
-          disabled={isBusy}
+          disabled={controlsBusy}
           language={language}
           onSendText={onSendMessage}
           onSendFile={onSendFile}
@@ -610,6 +666,16 @@ export function MessageInput({
             ) : (
               <Send className="h-5 w-5" />
             )}
+          </button>
+        ) : isEditing ? (
+          <button
+            type="submit"
+            disabled={disabled || uploading || !message.trim()}
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-cyan-500 to-violet-500 text-white shadow-glow-sm transition hover:-translate-y-0.5 hover:shadow-glow disabled:cursor-not-allowed disabled:opacity-40"
+            aria-label={t("saveEdit")}
+            title={t("saveEdit")}
+          >
+            <Check className="h-5 w-5" />
           </button>
         ) : message.trim() ? (
           <button

@@ -112,6 +112,21 @@ npm run tauri build
 
 The installer will appear in `src-tauri/target/release/bundle/`. You're welcome.
 
+### Desktop auto-update
+
+Packaged desktop builds of Invisible check for updates on launch and every 6 hours in the background. When a new version is published, the update is downloaded automatically and you can install it with one click from **Settings → Updates** (a banner also appears inside the app). Installation never interrupts an active chat by itself: Invisible asks you to confirm **Install and restart** first.
+
+The browser demo does not auto-update — the feature is available only in the installed Tauri desktop app.
+
+Auto-updates are signed and distributed through GitHub Releases:
+
+- The public signing key lives in `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`).
+- The private signing key must stay secret and must **never** be committed. The current local keypair is stored outside the repository at `~/.tauri/invisible-updater.key` (public key: `~/.tauri/invisible-updater.key.pub`).
+- Add the full contents of the private key file as the GitHub Actions secret `TAURI_SIGNING_PRIVATE_KEY`. If you generate a key with a password, also add `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; for a passwordless key leave that secret empty.
+- Publish a release by pushing a version tag (`v*`). The `Release` workflow builds signed updater artifacts plus `latest.json` and uploads them to the GitHub Release. The app checks `https://github.com/bsu-digital-lab/invisible/releases/latest/download/latest.json`.
+
+To generate a fresh keypair for a fork, run `npm run tauri signer generate -- -w ~/.tauri/invisible-updater.key`, put the contents of the `.pub` file into `plugins.updater.pubkey`, and add the private key to the fork's repository secrets.
+
 ---
 
 ## ⚙️ Configuration

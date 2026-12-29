@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Fragment,
   useCallback,
   useEffect,
   useMemo,
@@ -10,13 +11,21 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import {
+  ArrowLeft,
   Check,
   CheckCheck,
   CornerUpLeft,
+  Forward,
+  Images,
   LockKeyhole,
   MoreHorizontal,
   MousePointer2,
+  Pencil,
+  Pin,
+  PinOff,
+  SmilePlus,
   Star,
+  Timer,
   Trash2,
   X,
 } from "lucide-react";
@@ -50,14 +59,19 @@ import { cn } from "@/lib/utils";
 import type { Contact } from "./contacts-sidebar";
 import { BadgeStack } from "./profile-badges";
 import { FileMessage } from "./FileMessage";
+import { ForwardDialog } from "./ForwardDialog";
+import { PinnedMessagesDialog } from "./PinnedMessagesDialog";
+import { MediaGalleryDialog } from "./MediaGalleryDialog";
 import { EncryptedPackage } from "../lib/crypto";
 import { addMessageFavorite } from "../lib/favorites";
 import {
   getMessagePreview,
+  QUICK_REACTIONS,
   type MessageDeleteResult,
   type MessageDeleteScope,
 } from "../lib/message-actions";
-import type { Message } from "../hooks/useMyServerChat";
+import { formatTimeRemaining } from "../lib/privacy-preferences";
+import type { Contact as HookContact, Message } from "../hooks/useMyServerChat";
 
 export type { Message } from "../hooks/useMyServerChat";
 
@@ -76,6 +90,15 @@ interface ChatAreaProps {
     ids: string[],
     scope: MessageDeleteScope,
   ) => MessageDeleteResult | Promise<MessageDeleteResult>;
+  onForwardMessages?: (ids: string[], targetContactId: string) => Promise<number>;
+  onToggleReaction?: (messageId: string, emoji: string) => void;
+  onEditMessage?: (message: Message) => void;
+  onPinMessages?: (ids: string[], pinned: boolean) => void;
+  pinnedMessageIds?: string[];
+  unreadAnchorId?: string | null;
+  contacts?: HookContact[];
+  onOpenSidebar?: () => void;
+  focusMessageRequest?: { messageId: string; nonce: number } | null;
   language?: "ru" | "en";
   t: (key: string) => string;
 }
@@ -127,6 +150,15 @@ export function ChatArea({
   onOpenProfile,
   onReply,
   onDeleteMessages,
+  onForwardMessages,
+  onToggleReaction,
+  onEditMessage,
+  onPinMessages,
+  pinnedMessageIds = [],
+  unreadAnchorId = null,
+  contacts = [],
+  onOpenSidebar,
+  focusMessageRequest,
   language = "ru",
   t,
 }: ChatAreaProps) {
@@ -149,12 +181,20 @@ export function ChatArea({
   const pointerPositionRef = useRef({ x: 0, y: 0 });
   const removePointerListenersRef = useRef<(() => void) | null>(null);
   const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<ConfirmDelete | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [highlightedMessageId, setHighlightedMessageId] = useState<string | null>(null);
+  const [countdownNow, setCountdownNow] = useState(() => Date.now());
+  const [reactionPickerId, setReactionPickerId] = useState<string | null>(null);
+  const [forwardIds, setForwardIds] = useState<string[]>([]);
+  const [forwardOpen, setForwardOpen] = useState(false);
+  const [pinnedOpen, setPinnedOpen] = useState(false);
+  const [galleryOpen, setGalleryOpen] = useState(false);
 
   const selectedIdsRef = useRef(selectedIds);
   const messagesRef = useRef(messages);
@@ -532,7 +572,11 @@ export function ChatArea({
         element.dataset.messageId === id ||
         element.dataset.messageClientId === id,
     );
-    target?.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (!target) return;
+    target.scrollIntoView({ behavior: "smooth", block: "center" });
+    setHighlightedMessageId(target.dataset.messageId || id);
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = setTimeout(() => setHighlightedMessageId(null), 2800);
   }, []);
 
   const runDelete = useCallback(
@@ -590,6 +634,75 @@ export function ChatArea({
     clearSelection();
   }, [clearSelection, onReply]);
 
+  const handleEditSelected = useCallback(() => {
+    const selected = messagesRef.current.filter((message) =>
+      selectedIdsRef.current.has(message.id),
+    );
+    if (selected.length !== 1 || !onEditMessage) return;
+    const target = selected[0];
+    if (target.senderId !== currentUserId || target.type !== "text") return;
+    onEditMessage(target);
+    clearSelection();
+  }, [clearSelection, currentUserId, onEditMessage]);
+
+  const handleForwardSelected = useCallback(() => {
+    const selected = messagesRef.current.filter((message) =>
+      selectedIdsRef.current.has(message.id),
+    );
+    if (selected.length === 0 || !onForwardMessages) return;
+    setForwardIds(selected.map((message) => message.id));
+    setForwardOpen(true);
+    closeContextMenu();
+  }, [closeContextMenu, onForwardMessages]);
+
+  const handleForwardToContact = useCallback(async (contactId: string): Promise<boolean> => {
+    if (!onForwardMessages || forwardIds.length === 0) return false;
+    const target = contacts.find((item) => item.id === contactId);
+    try {
+      const count = await onForwardMessages(forwardIds, contactId);
+      if (count > 0) {
+        showNotice(`${t("forwardedTo")} ${target?.name || contactId} (${count})`);
+        setForwardOpen(false);
+        setForwardIds([]);
+        clearSelection();
+        return true;
+      }
+    } catch (error) {
+      console.error("Could not forward messages", error);
+    }
+    showNotice(t("forwardFailed"));
+    return false;
+  }, [clearSelection, contacts, forwardIds, onForwardMessages, showNotice, t]);
+
+  const handleCloseForward = useCallback(() => {
+    setForwardOpen(false);
+    setForwardIds([]);
+  }, []);
+
+  const handlePinSelected = useCallback(() => {
+    const selected = messagesRef.current.filter((message) =>
+      selectedIdsRef.current.has(message.id),
+    );
+    if (selected.length === 0 || !onPinMessages) return;
+    const allPinned = selected.every((message) => pinnedMessageIds.includes(message.id));
+    const pinned = !allPinned;
+    onPinMessages(selected.map((message) => message.id), pinned);
+    showNotice(pinned ? t("pinNotice") : t("unpinNotice"));
+    clearSelection();
+  }, [clearSelection, onPinMessages, pinnedMessageIds, showNotice, t]);
+
+  const handleUnpinMessage = useCallback((messageId: string) => {
+    if (!onPinMessages) return;
+    onPinMessages([messageId], false);
+    showNotice(t("unpinNotice"));
+  }, [onPinMessages, showNotice, t]);
+
+  const handleToggleReaction = useCallback((messageId: string, emoji: string) => {
+    if (!onToggleReaction) return;
+    onToggleReaction(messageId, emoji);
+    setReactionPickerId(null);
+  }, [onToggleReaction]);
+
   const handleFavoriteSelected = useCallback(() => {
     const selected = messagesRef.current.filter((message) =>
       selectedIdsRef.current.has(message.id),
@@ -628,16 +741,50 @@ export function ChatArea({
     selectedMessages.length > 0 &&
     selectedMessages.every((message) => message.senderId === currentUserId);
   const canReply = selectedMessages.length === 1 && Boolean(onReply);
+  const canEdit =
+    selectedMessages.length === 1 &&
+    selectedMessages[0].senderId === currentUserId &&
+    selectedMessages[0].type === "text" &&
+    Boolean(onEditMessage);
+  const canForward =
+    selectedMessages.length > 0 && Boolean(onForwardMessages) && contacts.length > 0;
+  const canPin = selectedMessages.length > 0 && Boolean(onPinMessages);
+  const allSelectedPinned =
+    selectedMessages.length > 0 &&
+    selectedMessages.every((message) => pinnedMessageIds.includes(message.id));
   const canFavorite = selectedMessages.some(
     (message) => message.type === "text" && Boolean(message.content?.trim()),
   );
   const selectedCount = selectedIds.size;
+  const pinnedMessages = useMemo(
+    () => messages.filter((message) => pinnedMessageIds.includes(message.id)),
+    [messages, pinnedMessageIds],
+  );
 
   useEffect(() => {
     if (!selectionModeRef.current) {
       messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
     }
   }, [messages, contact?.action]);
+
+  useEffect(() => {
+    const request = focusMessageRequest;
+    if (!request?.messageId) return;
+    // Wait for the contact switch and initial bottom scroll to settle.
+    const timer = setTimeout(() => scrollToMessage(request.messageId), 140);
+    return () => clearTimeout(timer);
+  }, [contact?.id, focusMessageRequest?.messageId, focusMessageRequest?.nonce, scrollToMessage]);
+
+  const hasExpiringMessages = messages.some(
+    (message) => typeof message.expiresAt === "number",
+  );
+
+  useEffect(() => {
+    if (!hasExpiringMessages) return;
+    setCountdownNow(Date.now());
+    const timer = setInterval(() => setCountdownNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [hasExpiringMessages]);
 
   useEffect(() => {
     setSelectedIds((prev) => {
@@ -671,6 +818,21 @@ export function ChatArea({
   }, [clearSelection, contact?.id]);
 
   useEffect(() => {
+    setReactionPickerId(null);
+  }, [contact?.id, selectionMode]);
+
+  useEffect(() => {
+    if (!reactionPickerId) return;
+    const onOutsidePointerDown = (event: PointerEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("[data-reaction-picker]")) return;
+      setReactionPickerId(null);
+    };
+    document.addEventListener("pointerdown", onOutsidePointerDown);
+    return () => document.removeEventListener("pointerdown", onOutsidePointerDown);
+  }, [reactionPickerId]);
+
+  useEffect(() => {
     if (!selectionMode) return;
     const onOutsidePointerDown = (event: PointerEvent) => {
       const target = event.target as HTMLElement | null;
@@ -680,6 +842,8 @@ export function ChatArea({
       if (target.closest('[data-slot="alert-dialog-content"]')) return;
       if (target.closest('[data-slot="alert-dialog-overlay"]')) return;
       if (target.closest('[data-slot="dropdown-menu-content"]')) return;
+      if (target.closest('[data-slot="dialog-content"]')) return;
+      if (target.closest('[data-slot="dialog-overlay"]')) return;
       clearSelection();
     };
     document.addEventListener("pointerdown", onOutsidePointerDown, true);
@@ -710,6 +874,7 @@ export function ChatArea({
     () => () => {
       cancelActiveDrag();
       if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
     },
     [cancelActiveDrag],
   );
@@ -738,14 +903,25 @@ export function ChatArea({
   return (
     <>
       <div ref={rootRef} className="relative flex min-h-0 flex-1 flex-col">
-        <div className="flex items-center gap-3 border-b border-foreground/5 bg-background/40 px-6 py-4 backdrop-blur-xl">
+        <div className="flex items-center gap-2 border-b border-foreground/5 bg-background/40 px-3 py-3 backdrop-blur-xl sm:gap-3 sm:px-6 sm:py-4">
+          {onOpenSidebar && (
+            <button
+              type="button"
+              onClick={onOpenSidebar}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-foreground/5 bg-foreground/[0.03] text-muted-foreground transition hover:border-foreground/10 hover:bg-foreground/[0.06] hover:text-foreground md:hidden"
+              aria-label={t("backToChats")}
+              title={t("backToChats")}
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </button>
+          )}
           <button
             type="button"
             onClick={onOpenProfile}
-            className="group flex min-w-0 flex-1 items-center gap-3 rounded-2xl text-left"
+            className="group flex min-w-0 flex-1 items-center gap-2 rounded-2xl text-left sm:gap-3"
             title={contact.profile ? t("profile") : t("viewProfile")}
           >
-            <Avatar className="h-11 w-11 ring-2 ring-foreground/10 transition group-hover:ring-violet-400/40">
+            <Avatar className="h-9 w-9 ring-2 ring-foreground/10 transition group-hover:ring-violet-400/40 sm:h-11 sm:w-11">
               <AvatarImage
                 src={contact.avatar || avatarDataUri(contact.name)}
                 alt={contact.name}
@@ -762,7 +938,7 @@ export function ChatArea({
                 </h3>
                 <BadgeStack profile={contact.profile} language={language} limit={2} />
               </div>
-              <div className="mt-0.5 flex items-center gap-2 text-xs">
+              <div className="mt-0.5 flex min-w-0 items-center gap-2 text-xs">
                 <span className="relative flex h-1.5 w-1.5 shrink-0">
                   {contact.online && (
                     <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
@@ -776,6 +952,7 @@ export function ChatArea({
                 </span>
                 <span
                   className={cn(
+                    "shrink-0",
                     contact.online ? "text-emerald-600 dark:text-emerald-400" : "text-muted-foreground/60",
                   )}
                 >
@@ -783,28 +960,51 @@ export function ChatArea({
                 </span>
                 {contact.profile?.statusText && (
                   <>
-                    <span className="text-muted-foreground/25">·</span>
-                    <span className="min-w-0 truncate text-muted-foreground/60">
+                    <span className="hidden text-muted-foreground/25 sm:inline">·</span>
+                    <span className="hidden min-w-0 truncate text-muted-foreground/60 sm:inline">
                       {contact.profile.statusText}
                     </span>
                   </>
                 )}
                 {contact.action && (
-                  <span className="animate-fade-in shrink-0 text-violet-600 dark:text-violet-300">{getActionText(contact.action, t)}</span>
+                  <span className="animate-fade-in min-w-0 truncate text-violet-600 dark:text-violet-300">{getActionText(contact.action, t)}</span>
                 )}
               </div>
             </div>
           </button>
 
-          <div className="flex shrink-0 items-center gap-2">
-            <div className="hidden items-center gap-1.5 rounded-full border border-emerald-400/15 bg-emerald-400/5 px-3 py-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 sm:flex">
+          <div className="flex shrink-0 items-center gap-1 sm:gap-2">
+            <div className="hidden items-center gap-1.5 rounded-full border border-emerald-400/15 bg-emerald-400/5 px-3 py-1.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 lg:flex">
               <LockKeyhole className="h-3.5 w-3.5" />
               E2EE
             </div>
             <button
               type="button"
+              onClick={() => setPinnedOpen(true)}
+              className="relative flex h-9 w-9 items-center justify-center rounded-xl border border-foreground/5 bg-foreground/[0.03] text-muted-foreground transition hover:border-foreground/10 hover:bg-foreground/[0.06] hover:text-foreground"
+              aria-label={t("pinnedMessages")}
+              title={t("pinnedMessages")}
+            >
+              <Pin className="h-4 w-4" />
+              {pinnedMessages.length > 0 && (
+                <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-bold leading-none text-white">
+                  {pinnedMessages.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setGalleryOpen(true)}
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-foreground/5 bg-foreground/[0.03] text-muted-foreground transition hover:border-foreground/10 hover:bg-foreground/[0.06] hover:text-foreground"
+              aria-label={t("mediaGallery")}
+              title={t("mediaGallery")}
+            >
+              <Images className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
               onClick={onOpenProfile}
-              className="rounded-xl border border-foreground/5 bg-foreground/[0.03] p-2 text-muted-foreground transition hover:border-foreground/10 hover:bg-foreground/[0.06] hover:text-foreground"
+              className="flex h-9 w-9 items-center justify-center rounded-xl border border-foreground/5 bg-foreground/[0.03] text-muted-foreground transition hover:border-foreground/10 hover:bg-foreground/[0.06] hover:text-foreground"
               aria-label={t("profile")}
               title={t("profile")}
             >
@@ -827,7 +1027,7 @@ export function ChatArea({
                 {t("messageActionsHint")}
               </span>
             </div>
-            <div className="flex shrink-0 items-center gap-1">
+            <div className="flex max-w-full flex-wrap items-center justify-end gap-1">
               <button
                 type="button"
                 onClick={handleReplySelected}
@@ -837,6 +1037,36 @@ export function ChatArea({
               >
                 <CornerUpLeft className="h-3.5 w-3.5" />
                 <span className="hidden sm:inline">{t("reply")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleEditSelected}
+                disabled={!canEdit}
+                className="flex h-8 items-center gap-1.5 rounded-lg border border-foreground/5 bg-foreground/[0.03] px-2 text-[11px] font-medium text-muted-foreground transition hover:border-foreground/10 hover:bg-foreground/[0.06] hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+                title={t("editMessage")}
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{t("editMessage")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleForwardSelected}
+                disabled={!canForward}
+                className="flex h-8 items-center gap-1.5 rounded-lg border border-foreground/5 bg-foreground/[0.03] px-2 text-[11px] font-medium text-muted-foreground transition hover:border-foreground/10 hover:bg-foreground/[0.06] hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+                title={t("forward")}
+              >
+                <Forward className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{t("forward")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handlePinSelected}
+                disabled={!canPin}
+                className="flex h-8 items-center gap-1.5 rounded-lg border border-foreground/5 bg-foreground/[0.03] px-2 text-[11px] font-medium text-muted-foreground transition hover:border-foreground/10 hover:bg-foreground/[0.06] hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+                title={allSelectedPinned ? t("unpinMessage") : t("pinMessage")}
+              >
+                {allSelectedPinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
+                <span className="hidden sm:inline">{allSelectedPinned ? t("unpinMessage") : t("pinMessage")}</span>
               </button>
               <button
                 type="button"
@@ -907,7 +1137,7 @@ export function ChatArea({
             <div
               ref={listRef}
               className={cn(
-                "no-scrollbar flex-1 overflow-y-auto px-5 py-5 sm:px-8",
+                "no-scrollbar flex-1 overflow-y-auto px-3 py-4 sm:px-8 sm:py-5",
                 selectionMode && "select-none",
               )}
               onContextMenuCapture={handleListContextMenu}
@@ -921,7 +1151,7 @@ export function ChatArea({
               <div className="mx-auto max-w-3xl space-y-5">
                 {grouped.map((group, groupIndex) => (
                   <div key={`${group.date}-${groupIndex}`}>
-                    <div className="my-5 flex items-center gap-3">
+                    <div className="my-4 flex items-center gap-3 sm:my-5">
                       <div className="h-px flex-1 bg-gradient-to-r from-transparent via-foreground/10 to-foreground/5" />
                       <span className="rounded-full border border-foreground/5 bg-foreground/[0.03] px-3 py-1 text-[10px] font-medium uppercase tracking-[0.18em] text-muted-foreground/60">
                         {group.date}
@@ -934,131 +1164,266 @@ export function ChatArea({
                         const isCurrentUser = message.senderId === currentUserId;
                         const messageIndex = indexById.get(message.id) ?? 0;
                         const isSelected = selectedIds.has(message.id);
-                        return (
-                          <div
-                            key={message.id}
-                            data-message-id={message.id}
-                            data-message-index={messageIndex}
-                            data-message-client-id={message.clientId}
-                            data-selected={isSelected || undefined}
-                            onClick={(event) =>
-                              handleRowClick(event, message.id, messageIndex)
-                            }
-                            onPointerDown={(event) =>
-                              handlePointerDown(event, message.id, messageIndex)
-                            }
-                            onDragStart={(event) => event.preventDefault()}
-                            className={cn(
-                              "group/message relative flex animate-fade-up items-end gap-2 rounded-2xl transition-colors",
-                              isCurrentUser ? "justify-end" : "justify-start",
-                              selectionMode && isSelected && "bg-violet-500/[0.06]",
-                            )}
-                            style={{ animationDelay: `${Math.min(index * 25, 220)}ms` }}
+                        const isPinned = pinnedMessageIds.includes(message.id);
+                        const reactions = message.reactions || [];
+                        const pickerOpen = reactionPickerId === message.id;
+                        const showUnreadDivider = Boolean(unreadAnchorId && message.id === unreadAnchorId);
+                        const quickReactionButton = !selectionMode && onToggleReaction ? (
+                          <button
+                            type="button"
+                            data-reaction-picker
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setReactionPickerId((prev) => (prev === message.id ? null : message.id));
+                            }}
+                            className="mb-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-foreground/10 bg-background/80 text-muted-foreground opacity-70 shadow-sm backdrop-blur transition hover:border-violet-400/30 hover:text-violet-600 focus-visible:opacity-100 sm:opacity-0 sm:group-hover/message:opacity-100 dark:hover:text-violet-200"
+                            title={t("addReaction")}
+                            aria-label={`${t("addReaction")}: ${message.id}`}
                           >
-                            {!isCurrentUser && (
-                              <Avatar className="mb-1 h-7 w-7 shrink-0 ring-1 ring-foreground/10">
-                                <AvatarImage
-                                  src={contact.avatar || avatarDataUri(contact.name)}
-                                  alt={contact.name}
-                                />
-                                <AvatarFallback className="bg-gradient-to-br from-violet-500 to-cyan-400 text-[10px] font-semibold text-white">
-                                  {contact.name.slice(0, 1).toUpperCase()}
-                                </AvatarFallback>
-                              </Avatar>
-                            )}
-
-                            <div
-                              className={cn(
-                                "relative max-w-[78%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed transition duration-300 sm:max-w-[70%]",
-                                isCurrentUser
-                                  ? "rounded-tr-md bg-gradient-to-br from-violet-500 via-indigo-500 to-indigo-600 text-white shadow-glow-sm hover:-translate-y-0.5 hover:shadow-glow"
-                                  : "rounded-tl-md border border-foreground/[0.08] bg-foreground/[0.055] text-foreground/90 backdrop-blur-xl hover:-translate-y-0.5 hover:border-violet-400/25 hover:bg-foreground/[0.075]",
-                                selectionMode && "ring-2 ring-violet-400/45",
-                                isSelected && "ring-2 ring-violet-300/80 shadow-glow-sm",
-                              )}
-                            >
-                              {selectionMode && (
-                                <span
-                                  aria-hidden="true"
-                                  className={cn(
-                                    "absolute -right-2 -top-2 z-10 flex h-5 w-5 items-center justify-center rounded-full border text-[10px] transition",
-                                    isSelected
-                                      ? "border-violet-300 bg-violet-500 text-white shadow-glow-sm"
-                                      : "border-foreground/30 bg-foreground/10 text-transparent",
-                                  )}
-                                >
-                                  <Check className="h-3 w-3" strokeWidth={3} />
+                            <SmilePlus className="h-3.5 w-3.5" />
+                          </button>
+                        ) : null;
+                        return (
+                          <Fragment key={message.id}>
+                            {showUnreadDivider && (
+                              <div className="my-2 flex items-center gap-3">
+                                <div className="h-px flex-1 bg-gradient-to-r from-transparent via-red-400/50 to-red-400/60" />
+                                <span className="rounded-full border border-red-400/25 bg-red-500/10 px-3 py-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-red-600 dark:text-red-300">
+                                  {t("unreadMessages")}
                                 </span>
+                                <div className="h-px flex-1 bg-gradient-to-l from-transparent via-red-400/50 to-red-400/60" />
+                              </div>
+                            )}
+                            <div
+                              data-message-id={message.id}
+                              data-message-index={messageIndex}
+                              data-message-client-id={message.clientId}
+                              data-selected={isSelected || undefined}
+                              onClick={(event) =>
+                                handleRowClick(event, message.id, messageIndex)
+                              }
+                              onPointerDown={(event) =>
+                                handlePointerDown(event, message.id, messageIndex)
+                              }
+                              onDragStart={(event) => event.preventDefault()}
+                              className={cn(
+                                "group/message relative flex animate-fade-up items-end gap-2 rounded-2xl transition-colors",
+                                isCurrentUser ? "justify-end" : "justify-start",
+                                selectionMode && isSelected && "bg-violet-500/[0.06]",
+                              )}
+                              style={{ animationDelay: `${Math.min(index * 25, 220)}ms` }}
+                            >
+                              {!isCurrentUser && (
+                                <Avatar className="mb-1 h-7 w-7 shrink-0 ring-1 ring-foreground/10">
+                                  <AvatarImage
+                                    src={contact.avatar || avatarDataUri(contact.name)}
+                                    alt={contact.name}
+                                  />
+                                  <AvatarFallback className="bg-gradient-to-br from-violet-500 to-cyan-400 text-[10px] font-semibold text-white">
+                                    {contact.name.slice(0, 1).toUpperCase()}
+                                  </AvatarFallback>
+                                </Avatar>
                               )}
 
-                              {message.replyTo && (
-                                <button
-                                  type="button"
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    scrollToMessage(message.replyTo!.id);
-                                  }}
-                                  onPointerDown={(event) => event.stopPropagation()}
-                                  className={cn(
-                                    "mb-1.5 flex w-full flex-col gap-0.5 rounded-lg border-l-2 px-2 py-1 text-left transition",
-                                    isCurrentUser
-                                      ? "border-white/50 bg-white/10 hover:bg-white/15"
-                                      : "border-violet-400/60 bg-foreground/[0.06] hover:bg-foreground/[0.09]",
-                                  )}
-                                >
-                                  <span
-                                    className={cn(
-                                      "truncate text-[10px] font-semibold",
-                                      isCurrentUser
-                                        ? "text-white/85"
-                                        : "text-violet-700 dark:text-violet-200",
-                                    )}
-                                  >
-                                    {message.replyTo.senderName}
-                                  </span>
-                                  <span
-                                    className={cn(
-                                      "truncate text-[11px]",
-                                      isCurrentUser
-                                        ? "text-white/65"
-                                        : "text-muted-foreground/80",
-                                    )}
-                                  >
-                                    {message.replyTo.preview}
-                                  </span>
-                                </button>
-                              )}
-
-                              {message.type === "text" ? (
-                                <p className="whitespace-pre-wrap break-words">{message.content}</p>
-                              ) : (
-                                <FileMessage
-                                  fileName={message.fileData!.metadata.name}
-                                  fileType={message.fileData!.metadata.type}
-                                  fileSize={message.fileData!.metadata.size}
-                                  encryptedData={message.fileData!.encrypted!}
-                                  onDecryptAndDownload={onDecryptAndDownloadFile}
-                                  onDecryptAndGetData={onDecryptAndGetFileData}
-                                  localPreviewUrl={message.localPreviewUrl}
-                                  metadata={message.fileData!.metadata}
-                                  isOwn={isCurrentUser}
-                                  duration={message.fileData!.metadata.duration}
-                                />
-                              )}
+                              {isCurrentUser && quickReactionButton}
 
                               <div
                                 className={cn(
-                                  "mt-1 flex items-center justify-end gap-1 text-[10px]",
-                                  isCurrentUser
-                                    ? "text-white/65"
-                                    : "text-muted-foreground/55",
+                                  "flex min-w-0 max-w-[calc(100%-4.75rem)] flex-col sm:max-w-[70%]",
+                                  isCurrentUser ? "items-end" : "items-start",
                                 )}
                               >
-                                <span>{message.time}</span>
-                                {isCurrentUser && <CheckCheck className="h-3 w-3" />}
+                                <div
+                                  className={cn(
+                                    "relative max-w-full rounded-2xl px-4 py-2.5 text-sm leading-relaxed transition duration-300",
+                                    isCurrentUser
+                                      ? "rounded-tr-md bg-gradient-to-br from-violet-500 via-indigo-500 to-indigo-600 text-white shadow-glow-sm hover:-translate-y-0.5 hover:shadow-glow"
+                                      : "rounded-tl-md border border-foreground/[0.08] bg-foreground/[0.055] text-foreground/90 backdrop-blur-xl hover:-translate-y-0.5 hover:border-violet-400/25 hover:bg-foreground/[0.075]",
+                                    selectionMode && "ring-2 ring-violet-400/45",
+                                    isSelected && "ring-2 ring-violet-300/80 shadow-glow-sm",
+                                    highlightedMessageId === message.id &&
+                                      "ring-2 ring-amber-300/80 shadow-[0_0_28px_rgba(251,191,36,0.35)]",
+                                  )}
+                                >
+                                  {selectionMode && (
+                                    <span
+                                      aria-hidden="true"
+                                      className={cn(
+                                        "absolute -right-2 -top-2 z-10 flex h-5 w-5 items-center justify-center rounded-full border text-[10px] transition",
+                                        isSelected
+                                          ? "border-violet-300 bg-violet-500 text-white shadow-glow-sm"
+                                          : "border-foreground/30 bg-foreground/10 text-transparent",
+                                      )}
+                                    >
+                                      <Check className="h-3 w-3" strokeWidth={3} />
+                                    </span>
+                                  )}
+
+                                  {message.forwardedFrom && (
+                                    <div
+                                      className={cn(
+                                        "mb-1.5 flex min-w-0 items-center gap-1 text-[10px] font-semibold",
+                                        isCurrentUser
+                                          ? "text-white/80"
+                                          : "text-violet-600 dark:text-violet-300",
+                                      )}
+                                    >
+                                      <Forward className="h-3 w-3 shrink-0" />
+                                      <span className="truncate">
+                                        {t("forwardedFrom")} {message.forwardedFrom}
+                                      </span>
+                                    </div>
+                                  )}
+
+                                  {message.replyTo && (
+                                    <button
+                                      type="button"
+                                      onClick={(event) => {
+                                        event.stopPropagation();
+                                        scrollToMessage(message.replyTo!.id);
+                                      }}
+                                      onPointerDown={(event) => event.stopPropagation()}
+                                      className={cn(
+                                        "mb-1.5 flex w-full flex-col gap-0.5 rounded-lg border-l-2 px-2 py-1 text-left transition",
+                                        isCurrentUser
+                                          ? "border-white/50 bg-white/10 hover:bg-white/15"
+                                          : "border-violet-400/60 bg-foreground/[0.06] hover:bg-foreground/[0.09]",
+                                      )}
+                                    >
+                                      <span
+                                        className={cn(
+                                          "truncate text-[10px] font-semibold",
+                                          isCurrentUser
+                                            ? "text-white/85"
+                                            : "text-violet-700 dark:text-violet-200",
+                                        )}
+                                      >
+                                        {message.replyTo.senderName}
+                                      </span>
+                                      <span
+                                        className={cn(
+                                          "truncate text-[11px]",
+                                          isCurrentUser
+                                            ? "text-white/65"
+                                            : "text-muted-foreground/80",
+                                        )}
+                                      >
+                                        {message.replyTo.preview}
+                                      </span>
+                                    </button>
+                                  )}
+
+                                  {message.type === "text" ? (
+                                    <p className="whitespace-pre-wrap break-words">{message.content}</p>
+                                  ) : (
+                                    <FileMessage
+                                      fileName={message.fileData!.metadata.name}
+                                      fileType={message.fileData!.metadata.type}
+                                      fileSize={message.fileData!.metadata.size}
+                                      encryptedData={message.fileData!.encrypted!}
+                                      onDecryptAndDownload={onDecryptAndDownloadFile}
+                                      onDecryptAndGetData={onDecryptAndGetFileData}
+                                      localPreviewUrl={message.localPreviewUrl}
+                                      metadata={message.fileData!.metadata}
+                                      isOwn={isCurrentUser}
+                                      duration={message.fileData!.metadata.duration}
+                                    />
+                                  )}
+
+                                  <div
+                                    className={cn(
+                                      "mt-1 flex items-center justify-end gap-1.5 text-[10px]",
+                                      isCurrentUser
+                                        ? "text-white/65"
+                                        : "text-muted-foreground/55",
+                                    )}
+                                  >
+                                    {message.expiresAt && (
+                                      <span
+                                        className="inline-flex items-center gap-0.5 tabular-nums"
+                                        title={t("disappearsIn")}
+                                      >
+                                        <Timer className="h-3 w-3" />
+                                        {formatTimeRemaining(message.expiresAt, countdownNow)}
+                                      </span>
+                                    )}
+                                    {message.editedAt && (
+                                      <span className="italic" title={new Date(message.editedAt).toLocaleString()}>
+                                        {t("edited")}
+                                      </span>
+                                    )}
+                                    {isPinned && (
+                                      <Pin className="h-3 w-3" aria-label={t("pinned")} />
+                                    )}
+                                    <span>{message.time}</span>
+                                    {isCurrentUser && <CheckCheck className="h-3 w-3" />}
+                                  </div>
+                                </div>
+
+                                {pickerOpen && onToggleReaction && (
+                                  <div
+                                    data-reaction-picker
+                                    onClick={(event) => event.stopPropagation()}
+                                    onPointerDown={(event) => event.stopPropagation()}
+                                    className="relative z-20 mt-1.5 flex items-center gap-0.5 rounded-full border border-foreground/10 bg-popover/95 px-1.5 py-1 shadow-lg backdrop-blur-xl"
+                                  >
+                                    {QUICK_REACTIONS.map((emoji) => (
+                                      <button
+                                        key={emoji}
+                                        type="button"
+                                        onClick={(event) => {
+                                          event.stopPropagation();
+                                          handleToggleReaction(message.id, emoji);
+                                        }}
+                                        className="flex h-8 w-8 items-center justify-center rounded-full text-base transition hover:scale-110 hover:bg-foreground/[0.08]"
+                                        aria-label={`${t("addReaction")} ${emoji}`}
+                                      >
+                                        {emoji}
+                                      </button>
+                                    ))}
+                                  </div>
+                                )}
+
+                                {reactions.length > 0 && (
+                                  <div
+                                    className={cn(
+                                      "mt-1 flex flex-wrap gap-1",
+                                      isCurrentUser ? "justify-end" : "justify-start",
+                                    )}
+                                  >
+                                    {reactions.map((reaction) => {
+                                      const reactedByMe = reaction.userIds.includes(currentUserId);
+                                      return (
+                                        <button
+                                          key={reaction.emoji}
+                                          type="button"
+                                          onClick={(event) => {
+                                            event.stopPropagation();
+                                            handleToggleReaction(message.id, reaction.emoji);
+                                          }}
+                                          onPointerDown={(event) => event.stopPropagation()}
+                                          className={cn(
+                                            "flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs transition",
+                                            reactedByMe
+                                              ? "border-violet-400/40 bg-violet-500/15 text-violet-700 dark:text-violet-200"
+                                              : "border-foreground/10 bg-foreground/[0.04] text-muted-foreground hover:border-foreground/20 hover:bg-foreground/[0.07]",
+                                          )}
+                                          title={t("addReaction")}
+                                        >
+                                          <span>{reaction.emoji}</span>
+                                          <span className="text-[10px] font-semibold tabular-nums">
+                                            {reaction.userIds.length}
+                                          </span>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
                               </div>
+
+                              {!isCurrentUser && quickReactionButton}
                             </div>
-                          </div>
+                          </Fragment>
                         );
                       })}
                     </div>
@@ -1099,6 +1464,18 @@ export function ChatArea({
             <ContextMenuItem disabled={!canReply} onSelect={handleReplySelected}>
               <CornerUpLeft className="h-4 w-4" />
               {t("reply")}
+            </ContextMenuItem>
+            <ContextMenuItem disabled={!canEdit} onSelect={handleEditSelected}>
+              <Pencil className="h-4 w-4" />
+              {t("editMessage")}
+            </ContextMenuItem>
+            <ContextMenuItem disabled={!canForward} onSelect={handleForwardSelected}>
+              <Forward className="h-4 w-4" />
+              {t("forward")} ({selectedCount})
+            </ContextMenuItem>
+            <ContextMenuItem disabled={!canPin} onSelect={handlePinSelected}>
+              {allSelectedPinned ? <PinOff className="h-4 w-4" /> : <Pin className="h-4 w-4" />}
+              {allSelectedPinned ? t("unpinMessage") : t("pinMessage")} ({selectedCount})
             </ContextMenuItem>
             <ContextMenuItem disabled={!canFavorite} onSelect={handleFavoriteSelected}>
               <Star className="h-4 w-4" />
@@ -1180,6 +1557,38 @@ export function ChatArea({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <ForwardDialog
+        open={forwardOpen}
+        onClose={handleCloseForward}
+        contacts={contacts}
+        selectedCount={forwardIds.length}
+        onForward={handleForwardToContact}
+        t={t}
+      />
+
+      <PinnedMessagesDialog
+        open={pinnedOpen}
+        onClose={() => setPinnedOpen(false)}
+        messages={messages}
+        pinnedIds={pinnedMessageIds}
+        currentUserId={currentUserId}
+        contactName={contact.name}
+        onJump={scrollToMessage}
+        onUnpin={handleUnpinMessage}
+        t={t}
+      />
+
+      <MediaGalleryDialog
+        open={galleryOpen}
+        onClose={() => setGalleryOpen(false)}
+        messages={messages}
+        currentUserId={currentUserId}
+        contactName={contact.name}
+        onDownloadFile={onDecryptAndDownloadFile}
+        onGetFileData={onDecryptAndGetFileData}
+        t={t}
+      />
     </>
   );
 }

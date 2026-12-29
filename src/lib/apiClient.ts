@@ -20,6 +20,10 @@ export interface FileMetadata {
     duration?: number;
     /** Client-generated id used for local reply/delete correlation. */
     clientId?: string;
+    /** Sender-selected disappearing-message TTL in seconds (0 = off). */
+    ttlSeconds?: number;
+    /** Original author label for forwarded files. */
+    forwardedFrom?: string;
 }
 
 export interface SendMessageBody {

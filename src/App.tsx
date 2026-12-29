@@ -4,6 +4,7 @@ import { ThemeProvider } from "next-themes";
 import { LanguageProvider, useLanguage } from "./contexts/LanguageContext";
 import { useMyServerChat } from "./hooks/useMyServerChat";
 import { useDemoChat } from "./hooks/useDemoChat";
+import { useAutoUpdater, type AutoUpdaterController } from "./hooks/useAutoUpdater";
 import { WelcomeScreen } from "./components/welcome-screen";
 import { ChatWorkspace } from "./components/chat-workspace";
 import { Auth } from "./components/auth/Auth";
@@ -12,19 +13,31 @@ import "./styles/globals.css";
 type AuthMode = "my" | "colleague" | "demo" | "auth";
 type AuthScreen = "login" | "register";
 
-function MyServerChat({ onSwitchMode }: { onSwitchMode: () => void }) {
+function MyServerChat({
+    onSwitchMode,
+    updater,
+}: {
+    onSwitchMode: () => void;
+    updater: AutoUpdaterController;
+}) {
     const chat = useMyServerChat(onSwitchMode);
 
     if (!chat.isInitialized && !chat.myDeviceId) {
         return <WelcomeScreen variant="register" onStart={chat.startRegistration} onBack={onSwitchMode} />;
     }
 
-    return <ChatWorkspace chat={chat} onSwitchMode={onSwitchMode} />;
+    return <ChatWorkspace chat={chat} onSwitchMode={onSwitchMode} updater={updater} />;
 }
 
-function DemoChat({ onSwitchMode }: { onSwitchMode: () => void }) {
+function DemoChat({
+    onSwitchMode,
+    updater,
+}: {
+    onSwitchMode: () => void;
+    updater: AutoUpdaterController;
+}) {
     const chat = useDemoChat(onSwitchMode);
-    return <ChatWorkspace chat={chat} onSwitchMode={onSwitchMode} demo />;
+    return <ChatWorkspace chat={chat} onSwitchMode={onSwitchMode} demo updater={updater} />;
 }
 
 function ColleagueChat({ username, onLogout }: { username: string; onLogout: () => void }) {
@@ -63,6 +76,7 @@ function ColleagueChat({ username, onLogout }: { username: string; onLogout: () 
 }
 
 function App() {
+    const updater = useAutoUpdater();
     const [authMode, setAuthMode] = useState<AuthMode | null>(() => {
         const saved = localStorage.getItem("authMode");
         return saved === "my" || saved === "colleague" || saved === "demo" ? saved : null;
@@ -110,9 +124,9 @@ function App() {
             />
         );
     } else if (authMode === "demo") {
-        content = <DemoChat onSwitchMode={resetMode} />;
+        content = <DemoChat onSwitchMode={resetMode} updater={updater} />;
     } else if (authMode === "my") {
-        content = <MyServerChat onSwitchMode={resetMode} />;
+        content = <MyServerChat onSwitchMode={resetMode} updater={updater} />;
     } else if (authMode === "auth") {
         content = (
             <Auth
